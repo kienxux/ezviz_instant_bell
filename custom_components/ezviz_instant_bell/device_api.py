@@ -46,15 +46,23 @@ class DeviceApi:
         self, serial: str, monitors: list[str], infos: dict[str, Any]
     ) -> dict[str, Any]:
         """All values of one door station (and its monitors) for the entities."""
-        from pyezvizapi.camera import EzvizCamera
+        #from pyezvizapi.camera import EzvizCamera
 
         tolerate_unknown_enum_values()  # a CP5 reports sound mode 5, which the library rejects
         client = self._get_client()
         info = infos.get(serial)
         if not isinstance(info, dict):
             return {}
-        camera = EzvizCamera(client, serial, device_obj=info)
-        data = state.base_status(camera.status(refresh=True) or {})
+        #camera = EzvizCamera(client, serial, device_obj=info)
+        #data = state.base_status(camera.status(refresh=True) or {})
+        cam_status = {}
+        try:
+            devices = client.load_devices(refresh=True)
+            if isinstance(devices, dict):
+                cam_status = devices.get(serial) or {}
+        except Exception as err:
+            _LOGGER.debug("load_devices failed for %s: %s", serial, err)
+        data = state.base_status(cam_status)
         data.update(state.read_extra_states(info))
         keypad = state.find_keypad_params(info)
         if keypad is not None:

@@ -57,7 +57,13 @@ import time
 from typing import TYPE_CHECKING, Any, List, Optional
 
 from ._pes import PACK_START, PesParser, cut_to_packet_start, keep_clear_video_pes, ps_from_keyframe, ps_from_pack
-from pyezvizapi.cloud_stream import open_cloud_stream
+try:
+    from pyezvizapi.cloud_stream import open_cloud_stream
+except ImportError:
+    try:
+        from pyezvizapi.stream import open_cloud_stream
+    except ImportError:
+        open_cloud_stream = None
 
 from .const import DOMAIN
 from .live_aac import SETTLE_FRAMES, AacDecryptor

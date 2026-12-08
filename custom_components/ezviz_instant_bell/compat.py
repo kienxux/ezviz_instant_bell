@@ -25,7 +25,10 @@ def _unknown(cls: type[Enum], value: object) -> Enum:
 def tolerate_unknown_enum_values() -> list[str]:
     """Patch the library's enums once. Return the names changed. Call after importing ``pyezvizapi``."""
     import pyezvizapi.constants as constants
+    import pyezvizapi.utils as utils
 
+    if not hasattr(utils, "compute_motion_from_alarm"):
+        setattr(utils, "compute_motion_from_alarm", lambda *a, **kw: False)
     changed: list[str] = []
     for name, cls in vars(constants).items():
         if not (isinstance(cls, type) and issubclass(cls, Enum)) or cls is Enum:

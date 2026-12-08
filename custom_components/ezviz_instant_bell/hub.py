@@ -414,6 +414,7 @@ class InstantBellHub:
                 self._account,
                 self.entry.data["password"],
                 self.entry.data.get(CONF_REGION, DEFAULT_REGION),
+                token=self.entry.data.get("token"),
             )
         except (ezviz.InvalidAuth, ezviz.NeedsCode) as err:
             raise ConfigEntryAuthFailed(str(err)) from err
@@ -423,6 +424,8 @@ class InstantBellHub:
     def _start_push(self) -> None:
         """Start the push connection. Push is a bonus: failure only logs."""
         try:
+            token = self._client.enable_channel99()
+            self.entry.data["token"] = token
             self._mqtt = self._client.get_mqtt_client(on_message_callback=self._on_push)
             self._mqtt.connect()
             self.push_connected = True
