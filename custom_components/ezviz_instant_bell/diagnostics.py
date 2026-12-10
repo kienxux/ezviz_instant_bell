@@ -19,7 +19,7 @@ from .const import CONF_MONITOR_SERIALS, CONF_STREAM_TOKEN
 from .keys import CONF_KEY, CONF_KEYS
 from .state import read_setting_values
 
-TO_REDACT = {"username", "password", CONF_KEY, CONF_KEYS, CONF_MONITOR_SERIALS, CONF_STREAM_TOKEN, "names", "devices"}
+TO_REDACT = {"username", "password", "token", CONF_KEY, CONF_KEYS, CONF_MONITOR_SERIALS, CONF_STREAM_TOKEN, "names", "devices"}
 
 # Status values that say nothing about the people or the network.
 SAFE_STATUS = {

@@ -22,6 +22,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    AUTH_STORAGE_KEY,
     CONF_DEVICES,
     CONF_DOOR_LOCK_NO,
     CONF_GATE_LOCK_NO,
@@ -134,6 +135,8 @@ class InstantBellHub:
 
         self._client: Any = None
         self._mqtt: Any = None
+        self._token: dict[str, Any] | None = None
+        self._auth_store: Store[dict[str, Any]] = Store(hass, 1, AUTH_STORAGE_KEY.format(entry_id=entry.entry_id))
         self._account: str = entry.data["username"]
         self._call_lock = threading.Lock()  # one request at a time on the shared session
         self.stream = StreamSupport(
@@ -174,6 +177,7 @@ class InstantBellHub:
         trying to log in; the entry reloads once the cloud answers.
         """
         stored = await self._local_store.async_load() or {}
+        self._token = await self._auth_store.async_load() or self.entry.data.get("token")
         self.stream.load_remembered(stored.get("doors"))
         self._models = {str(k): str(v) for k, v in (stored.get("models") or {}).items()}
         self.names.update({str(k): str(v) for k, v in (stored.get("names") or {}).items() if k in self.serials})
@@ -399,9 +403,23 @@ class InstantBellHub:
 
     async def async_relogin(self) -> None:
         """Log in again with the stored password (an expired session otherwise stays broken)."""
+        mqtt = self._mqtt
+        if mqtt is not None:
+            await self.hass.async_add_executor_job(mqtt.stop)
+        self._mqtt = None
+        self.push_connected = False
         storage = Path(self.hass.config.path(".storage"))
         code = await self.hass.async_add_executor_job(resolve_feature_code, storage)
         await self.hass.async_add_executor_job(self._login, code)
+        await self.hass.async_add_executor_job(self._start_push)
+
+    def _save_token_from_thread(self, token: dict[str, Any]) -> None:
+        """Finish saving rotating credentials before the library continues push setup."""
+        asyncio.run_coroutine_threadsafe(self._async_save_token(token), self.hass.loop).result()
+
+    async def _async_save_token(self, token: dict[str, Any]) -> None:
+        await self._auth_store.async_save(token)
+        self._token = token
 
     # ------------------------------------------------------------------
     # Blocking helpers (run in the executor)
@@ -414,6 +432,8 @@ class InstantBellHub:
                 self._account,
                 self.entry.data["password"],
                 self.entry.data.get(CONF_REGION, DEFAULT_REGION),
+                token=self._token,
+                on_token_updated=self._save_token_from_thread,
             )
         except (ezviz.InvalidAuth, ezviz.NeedsCode) as err:
             raise ConfigEntryAuthFailed(str(err)) from err

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "ezviz_instant_bell"
+AUTH_STORAGE_KEY = f"{DOMAIN}.auth.{{entry_id}}"
 
 CONF_REGION = "region"
 CONF_DEVICES = "devices"

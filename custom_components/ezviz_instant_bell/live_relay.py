@@ -56,8 +56,9 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any, List, Optional
 
+from pyezvizapi import open_cloud_stream
+
 from ._pes import PACK_START, PesParser, cut_to_packet_start, keep_clear_video_pes, ps_from_keyframe, ps_from_pack
-from pyezvizapi.cloud_stream import open_cloud_stream
 
 from .const import DOMAIN
 from .live_aac import SETTLE_FRAMES, AacDecryptor
@@ -779,7 +780,7 @@ class StreamRelay:
         if self._decrypt_key is None or self._decrypt_failed:
             return body
         try:
-            from pyezvizapi.stream import (
+            from pyezvizapi import (
                 decrypt_hikvision_ps_video,
                 detect_hikvision_ps_video_nalu_header_size,
                 mpeg_ps_decryptable_prefix_length,

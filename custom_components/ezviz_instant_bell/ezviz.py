@@ -5,9 +5,9 @@ All functions here block and must run in the executor.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from copy import deepcopy
 from typing import Any
-
-from .feature_code import apply_to_library
 
 
 class CannotConnect(Exception):
@@ -40,29 +40,36 @@ def login(
     region: str,
     *,
     client: Any = None,
-    sms_code: int | None = None,
+    sms_code: str | int | None = None,
+    token: dict[str, Any] | None = None,
+    on_token_updated: Callable[[dict[str, Any]], None] | None = None,
 ) -> Any:
     """Log in and return the client. Raises InvalidAuth, NeedsCode or CannotConnect.
 
     Pass the ``client`` carried by NeedsCode together with ``sms_code`` to finish
-    a login that asked for a verification code.
+    a login that asked for a verification code. Prepare channel-99 credentials
+    here so its verification challenge uses the same config flow.
     """
-    import pyezvizapi  # noqa: F401  (loads the submodules before patching)
     from pyezvizapi.client import EzvizClient
     from pyezvizapi.exceptions import (
+        EzvizAuthTokenExpired,
         EzvizAuthVerificationCode,
         HTTPError,
         InvalidURL,
         PyEzvizError,
     )
 
-    apply_to_library(feature_code)
-    if client is None:
-        client = EzvizClient(username, password, region)
     try:
-        client.login(sms_code=sms_code)
+        if client is None:
+            client = EzvizClient(
+                username, password, region, token=deepcopy(token),
+                feature_code=feature_code, on_token_updated=on_token_updated,
+            )
+        client.enable_channel99(sms_code=sms_code)
     except EzvizAuthVerificationCode as err:
         raise NeedsCode(client) from err
+    except EzvizAuthTokenExpired as err:
+        raise InvalidAuth(str(err)) from err
     except (HTTPError, InvalidURL) as err:
         raise CannotConnect(str(err) or type(err).__name__) from err
     except PyEzvizError as err:

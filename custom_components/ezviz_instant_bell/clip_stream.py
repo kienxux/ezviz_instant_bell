@@ -1,6 +1,6 @@
 """Fetch a recording of the SD card through the EZVIZ video servers (blocking).
 
-It speaks the same protocol as the live view (``pyezvizapi.stream``), with the
+It speaks the same protocol as the live view (``pyezvizapi.VtmStreamClient``), with the
 three differences that pyEzvizApi pull request #266 found for recordings:
 
 * the request asks for ``/playback`` with a begin and end time (see ``recordings``),
@@ -50,7 +50,7 @@ def open_playback(
     ``call_lock`` guards the account session while the addresses are asked for;
     the video itself is read without it.
     """
-    from pyezvizapi.cloud_stream import get_cloud_stream_info
+    from pyezvizapi import get_cloud_stream_info
 
     with call_lock or nullcontext():
         info = get_cloud_stream_info(
@@ -76,7 +76,7 @@ def iter_media(playback: Any, *, expected_seconds: float) -> Iterator[bytes]:
     The end is when the connection closes, goes quiet for ``READ_TIMEOUT``
     seconds, or when well more than the recording length has passed.
     """
-    from pyezvizapi.stream import VtmMessageCode
+    from pyezvizapi import VtmMessageCode
 
     started = time.monotonic()
     last_keepalive = started
@@ -109,7 +109,8 @@ def iter_media(playback: Any, *, expected_seconds: float) -> Iterator[bytes]:
 
 def _playback_client_class() -> Any:
     """The library's stream client with the recording tweaks (built late: needs pyezvizapi)."""
-    from pyezvizapi import stream as st
+    import pyezvizapi as st
+    from pyezvizapi.streaming.cloud.protocol import VTM_HEADER_SIZE, VTM_MAGIC
 
     class PlaybackClient(st.VtmStreamClient):
         """``VtmStreamClient`` that asks for a recording and reads every channel."""
@@ -139,8 +140,8 @@ def _playback_client_class() -> Any:
                     raise st.PyEzvizError("Timed out waiting for the stream info of the recording")
 
         def read_packet(self):  # type: ignore[override]
-            header = self._recv_exact(st.VTM_HEADER_SIZE)
-            if header[0] != st.VTM_MAGIC:
+            header = self._recv_exact(VTM_HEADER_SIZE)
+            if header[0] != VTM_MAGIC:
                 raise st.PyEzvizError("VTM magic byte not found")
             length = int.from_bytes(header[2:4], "big")
             body = self._recv_exact(length)

@@ -150,7 +150,7 @@ class StreamSupport:
         return key_bytes
 
     def _lan_key_from_cloud(self, bare: str) -> bytes:
-        from pyezvizapi.cas import EzvizCAS
+        from pyezvizapi import EzvizCAS
 
         client = self.client
         if client is None:
@@ -160,7 +160,7 @@ class StreamSupport:
         try:
             with self._locked():
                 token = client.export_token()
-            info = EzvizCAS(token).cas_get_encryption(bare)
+            info = EzvizCAS(token, feature_code=client.feature_code).cas_get_encryption(bare)
         except Exception as exc:  # noqa: BLE001
             raise RuntimeError(f"CAS get-encryption failed: {exc}") from exc
 
@@ -189,7 +189,7 @@ class StreamSupport:
         if not force and bare in self._lan_ip_cache:
             return self._lan_ip_cache[bare]
         try:
-            from pyezvizapi.local_stream import _local_sdk_endpoint_from_client
+            from pyezvizapi.streaming.local.session import _local_sdk_endpoint_from_client
 
             client = self.client
             if client is None:

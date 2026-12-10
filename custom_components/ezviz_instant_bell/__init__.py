@@ -14,10 +14,11 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.service import async_register_admin_service
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from .api import async_remove_card, async_setup_card
-from .const import CONF_RELAY_BIND, DEFAULT_RELAY_BIND, DOMAIN, ISSUE_OPEN_RELAY
+from .const import AUTH_STORAGE_KEY, CONF_RELAY_BIND, DEFAULT_RELAY_BIND, DOMAIN, ISSUE_OPEN_RELAY
 from .keys import with_keys
 from .coordinator import StatusCoordinator
 from .entity import link_monitors
@@ -237,7 +238,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: InstantBellConfigEntry)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: InstantBellConfigEntry) -> None:
-    """Remove the card from the dashboard resources with the last account."""
+    """Remove saved credentials, and the dashboard card with the last account."""
+    await Store(hass, 1, AUTH_STORAGE_KEY.format(entry_id=entry.entry_id)).async_remove()
     ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_OPEN_RELAY}_{entry.entry_id}")
     if not [other for other in hass.config_entries.async_entries(DOMAIN) if other.entry_id != entry.entry_id]:
         await async_remove_card(hass)

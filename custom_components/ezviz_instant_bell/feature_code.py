@@ -3,8 +3,8 @@
 EZVIZ registers every distinct featureCode as a separate terminal of the
 account and allows only 10. ``pyezvizapi`` derives it from the MAC address of
 the machine, which changes in Docker bridge networks, so every restart can
-register a new terminal. This module creates one random code, stores it on
-disk and applies it to ``pyezvizapi`` before the first login.
+register a new terminal. This module creates one random code and stores it on
+disk; login passes it to ``pyezvizapi`` as the client's explicit ``feature_code``.
 
 Nothing here imports Home Assistant, so it can be tested on its own.
 """

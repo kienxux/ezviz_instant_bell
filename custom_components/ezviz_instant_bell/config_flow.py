@@ -24,9 +24,11 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
     TextSelectorType,
 )
+from homeassistant.helpers.storage import Store
 
 from . import ezviz
 from .const import (
+    AUTH_STORAGE_KEY,
     CONF_AGGRESSIVE_MPEGTS,
     CONF_CREATE_BUTTONS,
     CONF_DEVICES,
@@ -93,7 +95,7 @@ class InstantBellConfigFlow(ConfigFlow, domain=DOMAIN):
         self._devices: dict[str, dict[str, str]] = {}
         self._preselect: list[str] = []
 
-    async def _async_login(self, sms_code: int | None = None) -> None:
+    async def _async_login(self, sms_code: str | None = None) -> None:
         """Log in; raises the ezviz exceptions."""
         code = await self.hass.async_add_executor_job(
             resolve_feature_code, Path(self.hass.config.path(".storage"))
@@ -159,7 +161,10 @@ class InstantBellConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             try:
-                await self._async_login(sms_code=int(user_input["code"]))
+                code = user_input["code"].strip()
+                if not code.isascii() or not code.isdigit():
+                    raise ValueError("Verification codes must contain ASCII digits")
+                await self._async_login(sms_code=code)
             except (ValueError, ezviz.InvalidAuth):
                 errors["base"] = "invalid_code"
             except ezviz.NeedsCode:
@@ -176,7 +181,7 @@ class InstantBellConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _async_after_login(self) -> ConfigFlowResult:
         if self.source == "reauth":
-            return self._finish_reauth()
+            return await self._finish_reauth()
         try:
             self._devices = await self.hass.async_add_executor_job(ezviz.list_devices, self._client)
         except ezviz.CannotConnect:
@@ -191,10 +196,16 @@ class InstantBellConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             chosen = user_input[CONF_DEVICES]
             if self.source == SOURCE_RECONFIGURE:
+                entry = self._get_reconfigure_entry()
+                token = self._client.export_token()
+                await Store(
+                    self.hass, 1, AUTH_STORAGE_KEY.format(entry_id=entry.entry_id)
+                ).async_save(token)
                 return self.async_update_reload_and_abort(
-                    self._get_reconfigure_entry(),
+                    entry,
                     data_updates={
                         "password": self._password,
+                        "token": token,
                         CONF_REGION: self._region,
                         CONF_DEVICES: chosen,
                         CONF_NAMES: {s: self._devices[s]["name"] for s in chosen},
@@ -205,6 +216,7 @@ class InstantBellConfigFlow(ConfigFlow, domain=DOMAIN):
                 data={
                     "username": self._username,
                     "password": self._password,
+                    "token": self._client.export_token(),
                     CONF_REGION: self._region,
                     CONF_DEVICES: chosen,
                     CONF_NAMES: {s: self._devices[s]["name"] for s in chosen},
@@ -301,7 +313,7 @@ class InstantBellConfigFlow(ConfigFlow, domain=DOMAIN):
             except ezviz.CannotConnect:
                 errors["base"] = "cannot_connect"
             else:
-                return self._finish_reauth()
+                return await self._finish_reauth()
         return self.async_show_form(
             step_id="reauth_confirm",
             data_schema=vol.Schema(
@@ -315,9 +327,12 @@ class InstantBellConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    def _finish_reauth(self) -> ConfigFlowResult:
+    async def _finish_reauth(self) -> ConfigFlowResult:
+        entry = self._get_reauth_entry()
+        token = self._client.export_token()
+        await Store(self.hass, 1, AUTH_STORAGE_KEY.format(entry_id=entry.entry_id)).async_save(token)
         return self.async_update_reload_and_abort(
-            self._get_reauth_entry(), data_updates={"password": self._password}
+            entry, data_updates={"password": self._password, "token": token}
         )
 
     # -- options ------------------------------------------------------
