@@ -1,10 +1,10 @@
 """The parts of pyezvizapi that this integration reaches into: a library update that removes one fails here."""
 
-import importlib
 import inspect
 
 import pytest
 
+from custom_components.ezviz_instant_bell import library
 from custom_components.ezviz_instant_bell.compat import tolerate_unknown_enum_values
 
 
@@ -13,7 +13,7 @@ def test_private_client_methods_still_exist():
 
     for name in ("_request_json", "_ensure_ok", "get_cam_key", "set_dev_config_kv", "export_token",
                  "remote_unlock", "search_records", "get_terminals", "get_device_messages_list",
-                 "download_alarm_image", "get_mqtt_client", "get_dev_config", "switch_status",
+                 "download_alarm_image", "get_mqtt_client", "get_device_infos", "get_dev_config", "switch_status",
                  "set_camera_defence", "do_not_disturb", "set_iot_feature", "set_video_enc"):
         assert hasattr(EzvizClient, name), name
     # pictures are fetched without the library's own decryption (it asks the cloud for the key)
@@ -21,23 +21,18 @@ def test_private_client_methods_still_exist():
     assert "_token" in EzvizClient.__init__.__code__.co_names or hasattr(EzvizClient("a", "b"), "_token")
 
 
-@pytest.mark.parametrize(
-    "module, name",
-    [
-        ("pyezvizapi.api_endpoints", "API_ENDPOINT_DEVCONFIG_BY_KEY"),
-        ("pyezvizapi.cloud_stream", "get_cloud_stream_info"),
-        ("pyezvizapi.local_stream", "_local_sdk_endpoint_from_client"),
-        ("pyezvizapi.cas", "EzvizCAS"),
-        ("pyezvizapi.stream", "VtmStreamClient"),
-        ("pyezvizapi.stream", "build_stream_info_request"),
-        ("pyezvizapi.stream", "parse_stream_info_response"),
-        ("pyezvizapi.stream", "VtmMessageCode"),
-        ("pyezvizapi.camera", "EzvizCamera"),
-        ("pyezvizapi.utils", "decrypt_image"),
-    ],
-)
-def test_library_names_still_exist(module, name):
-    assert hasattr(importlib.import_module(module), name)
+@pytest.mark.parametrize("name", sorted(library._PLACES))
+def test_library_names_still_exist(name):
+    """Every name the integration looks up is found, in the 1.0.x or the 2.x layout."""
+    assert library.symbol(name) is not None
+
+
+def test_names_are_looked_up_on_every_call():
+    """A patch of the library module applies to the integration (the tests rely on it)."""
+    from unittest.mock import patch
+
+    with patch(f"{library.place('decrypt_image')}.decrypt_image", "patched"):
+        assert library.symbol("decrypt_image") == "patched"
 
 
 def test_unknown_enum_numbers_become_unknown_and_known_ones_stay():

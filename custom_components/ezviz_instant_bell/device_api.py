@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from . import state
+from . import library, state
 from .alarms import alarm_from_answer
 from .compat import tolerate_unknown_enum_values
 
@@ -46,7 +46,7 @@ class DeviceApi:
         self, serial: str, monitors: list[str], infos: dict[str, Any]
     ) -> dict[str, Any]:
         """All values of one door station (and its monitors) for the entities."""
-        from pyezvizapi.camera import EzvizCamera
+        EzvizCamera = library.symbol("EzvizCamera")
 
         tolerate_unknown_enum_values()  # a CP5 reports sound mode 5, which the library rejects
         client = self._get_client()
@@ -129,7 +129,7 @@ class DeviceApi:
         client = self._get_client()
         import json
 
-        from pyezvizapi.api_endpoints import API_ENDPOINT_DEVCONFIG_BY_KEY
+        API_ENDPOINT_DEVCONFIG_BY_KEY = library.symbol("API_ENDPOINT_DEVCONFIG_BY_KEY")
 
         params = {"key": CHIME_KEY, "value": json.dumps(merged, separators=(",", ":"))}
         try:

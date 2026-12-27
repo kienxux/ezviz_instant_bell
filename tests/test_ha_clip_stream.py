@@ -6,7 +6,11 @@ from datetime import datetime
 from unittest.mock import patch
 
 import pytest
-from pyezvizapi import stream as st
+from importlib import import_module
+
+from custom_components.ezviz_instant_bell import library
+
+st = import_module(library.place("VtmStreamClient"))  # pyezvizapi.stream in 1.0.x
 
 from custom_components.ezviz_instant_bell import clip_stream
 from custom_components.ezviz_instant_bell.clip_stream import ClipUnavailable, iter_media, open_playback
@@ -34,6 +38,9 @@ class FakeSocket:
 
     def settimeout(self, value: float) -> None:
         self.timeouts.append(value)
+
+    def gettimeout(self) -> float | None:  # asked by pyezvizapi 2.x before it sends
+        return self.timeouts[-1] if self.timeouts else None
 
     def close(self) -> None:
         pass
@@ -111,7 +118,7 @@ def test_a_refused_recording_closes_the_connection():
     closed = []
     client.close = lambda: closed.append(True)  # type: ignore[method-assign]
     with patch.object(clip_stream, "_playback_client_class", return_value=lambda *a, **k: client), patch(
-        "pyezvizapi.cloud_stream.get_cloud_stream_info", return_value={"stream_url": LIVE}
+        f"{library.place('get_cloud_stream_info')}.get_cloud_stream_info", return_value={"stream_url": LIVE}
     ):
         with pytest.raises(Exception):
             open_playback(object(), "MAIN-CAM", 1, BEGIN, END)

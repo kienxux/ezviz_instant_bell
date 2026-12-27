@@ -2,6 +2,16 @@
 
 All notable changes. The newest version is first. Versions follow the `version` in `manifest.json`.
 
+## 1.4.0
+
+- Fixed: the integration did not start on Home Assistant 2026.12 (#33). Home Assistant 2026.12 ships pyezvizapi 2.6, which moved the parts this integration uses into new modules and dropped the old push registration. The integration now finds them in the old and the new place, so it works with pyezvizapi 1.0.5 (Home Assistant up to 2026.11) and 2.6 or later (from 2026.12). Thanks to cyrillecc, EPinci, cmartin-kavlifoundation and gibiesse for the analysis and the pull requests #34 and #35, on which this builds.
+- Push works again on Home Assistant 2026.12: with pyezvizapi 2.x the login is the new "channel 99" login, and its token is kept with the integration, so a restart goes on from it instead of logging in again. The first start after the update logs in once with the password; if EZVIZ then wants a verification code, Home Assistant asks for it (**Repair**/re-authentication). The token is hidden in diagnostics.
+- Motion detection keeps working with pyezvizapi 2.x; it is not switched off to get the integration to start.
+- New login error: when EZVIZ asks for an image check (**Terminal Protection** of the account), the login form now says so and how to get past it, instead of "EZVIZ could not be reached".
+- A verification code that starts with 0 is no longer cut short.
+- Fixed: a ring that EZVIZ shows only as the door station's latest alarm, not in the message list, now also fires `ring` on the **Doorbell** event entity (#36). Before, only the **Doorbell Ringing** sensor reacted, so the ring blueprint did nothing. Such an event has `source: status`; when both report the same ring, it fires once.
+- Diagnostics: a new `push` part shows the state of the push connection of pyezvizapi 2.x (no credentials), and the debug log now says when an event is dropped because it is too old or from another device.
+
 ## 1.3.1
 
 - Fixed: the **Volume** sliders of the chime went only from 0 to 7, but an HP7 Pro reported 63 (#31). Moving the slider set the chime almost silent. They now go from 0 to 100. That 100 is the top of the scale is assumed, not yet confirmed on a door station.

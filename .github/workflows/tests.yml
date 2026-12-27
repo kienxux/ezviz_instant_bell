@@ -7,7 +7,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.13"}
-      - run: python -m pip install pytest-homeassistant-custom-component "pyezvizapi>=1.0.5.0,<1.1" PyTurboJPEG
+      # The library that Home Assistant 2026.12 ships (#33).
+      - run: python -m pip install pytest-homeassistant-custom-component "pyezvizapi==2.6.0" PyTurboJPEG
+      - run: python -m pytest -q tests
+  pytest-newest-library:
+    # The newest pyezvizapi the manifest allows, to see the next move of its modules early.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: python -m pip install pytest-homeassistant-custom-component "pyezvizapi>=2.6,<4" PyTurboJPEG
       - run: python -m pytest -q tests
   pytest-oldest:
     # The oldest Home Assistant that hacs.json promises: 0.13.277 is the test package of 2025.9.0.

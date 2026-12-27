@@ -71,6 +71,8 @@ If the search finds nothing: HACS refreshes its store list every few hours, and 
 1. **Settings > Devices & services > Add integration > EZVIZ HP7 / CP7 Video Intercom**.
 2. Log in with your EZVIZ account (and the verification code if EZVIZ sends one), then choose the door station. For an HP7 or CP7 it is the entry marked `BDoorBell`; if the account has none, the one marked `DBScreen`. The indoor monitor is found automatically.
 
+If the login says that EZVIZ asks for an image check: that is **Terminal Protection** of your account, and Home Assistant cannot show the image. Turn Terminal Protection off in the EZVIZ app, log in here, then turn it on again.
+
 Logging in registers one new terminal named `Hassio` in your EZVIZ account. EZVIZ allows 10 terminals per account; the integration keeps a stable ID so that restarts and Docker do not fill the slots, and warns you before the limit is reached.
 
 To change the login, the region or the chosen door stations later, use **Reconfigure** in the three-dot menu of the integration. Everything else is in the [options](#options).

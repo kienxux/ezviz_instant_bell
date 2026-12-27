@@ -40,6 +40,7 @@ class StatusCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         self._hub = hub
         self._fail_streak = 0
         self._last_alarm_time: dict[str, str | None] = {}
+        self._status_alarm: dict[str, Any] = {}  # time of the latest alarm in the last status
         self._last_alarm_detail: dict[str, dict[str, Any]] = {}
         self._slowed_for_stream = False
         # The account's device records of the last read, for the diagnostics.
@@ -119,6 +120,11 @@ class StatusCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         if occurred is not None and dt_util.now() - occurred <= MAX_EVENT_AGE:
             pulse = (occurred.timestamp(), {"alarm_name": name, "alarm_time": when})
         self._hub.learn_alarm_kinds(serial, name, pulse=pulse)
+        # Only an alarm that appeared since the last status: the first one shows what was there before.
+        changed = serial in self._status_alarm and self._status_alarm[serial] != when
+        self._status_alarm[serial] = when
+        if pulse is not None and changed:
+            self._hub.ring_from_status(serial, name, occurred, status.get("last_alarm_pic"))
 
     async def _add_alarm_detail(self, serial: str, status: dict[str, Any]) -> None:
         """Fetch the detailed record only when a new alarm has appeared."""

@@ -43,6 +43,7 @@
     "error": {
       "invalid_auth": "Das Konto oder das Passwort wurde nicht akzeptiert.",
       "invalid_code": "Der Bestätigungscode wurde nicht akzeptiert.",
+      "captcha_required": "EZVIZ verlangt eine Bildprüfung (Terminalschutz), die Home Assistant nicht anzeigen kann. Schalte den Terminalschutz in der EZVIZ-App aus, melde dich hier an und schalte ihn danach wieder ein.",
       "cannot_connect": "EZVIZ ist nicht erreichbar."
     },
     "abort": {
