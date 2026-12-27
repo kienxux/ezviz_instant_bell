@@ -1,6 +1,6 @@
 """Fetch a recording of the SD card through the EZVIZ video servers (blocking).
 
-It speaks the same protocol as the live view (``pyezvizapi.stream``), with the
+It speaks the same protocol as the live view (``VtmStreamClient`` of pyezvizapi), with the
 three differences that pyEzvizApi pull request #266 found for recordings:
 
 * the request asks for ``/playback`` with a begin and end time (see ``recordings``),
@@ -19,6 +19,7 @@ from contextlib import nullcontext
 from datetime import datetime
 from typing import Any
 
+from . import library
 from .recordings import build_playback_url
 
 _LOGGER = logging.getLogger(__name__)
@@ -50,7 +51,7 @@ def open_playback(
     ``call_lock`` guards the account session while the addresses are asked for;
     the video itself is read without it.
     """
-    from pyezvizapi.cloud_stream import get_cloud_stream_info
+    get_cloud_stream_info = library.symbol("get_cloud_stream_info")
 
     with call_lock or nullcontext():
         info = get_cloud_stream_info(
@@ -76,7 +77,7 @@ def iter_media(playback: Any, *, expected_seconds: float) -> Iterator[bytes]:
     The end is when the connection closes, goes quiet for ``READ_TIMEOUT``
     seconds, or when well more than the recording length has passed.
     """
-    from pyezvizapi.stream import VtmMessageCode
+    VtmMessageCode = library.symbol("VtmMessageCode")
 
     started = time.monotonic()
     last_keepalive = started
@@ -109,12 +110,32 @@ def iter_media(playback: Any, *, expected_seconds: float) -> Iterator[bytes]:
 
 def _playback_client_class() -> Any:
     """The library's stream client with the recording tweaks (built late: needs pyezvizapi)."""
-    from pyezvizapi import stream as st
+    from types import SimpleNamespace
+
+    from pyezvizapi.exceptions import PyEzvizError
+
+    st = SimpleNamespace(
+        PyEzvizError=PyEzvizError,
+        **{
+            name: library.symbol(name)
+            for name in (
+                "VtmStreamClient",
+                "VtmPacket",
+                "VtmMessageCode",
+                "VTM_HEADER_SIZE",
+                "VTM_MAGIC",
+                "build_stream_info_request",
+                "parse_stream_info_response",
+            )
+        },
+    )
 
     class PlaybackClient(st.VtmStreamClient):
         """``VtmStreamClient`` that asks for a recording and reads every channel."""
 
-        def start(self, *, vtm_stream_key: str | None = None, max_control_packets: int = 20, max_redirects: int = 3):  # type: ignore[override]
+        def start(  # type: ignore[override]
+            self, *, vtm_stream_key: str | None = None, max_control_packets: int = 20, max_redirects: int = 3, **_: Any
+        ):
             redirects = 0
             while True:
                 self.connect()
@@ -138,7 +159,7 @@ def _playback_client_class() -> Any:
                 else:
                     raise st.PyEzvizError("Timed out waiting for the stream info of the recording")
 
-        def read_packet(self):  # type: ignore[override]
+        def read_packet(self, **_: Any):  # type: ignore[override]  (2.x passes a deadline)
             header = self._recv_exact(st.VTM_HEADER_SIZE)
             if header[0] != st.VTM_MAGIC:
                 raise st.PyEzvizError("VTM magic byte not found")

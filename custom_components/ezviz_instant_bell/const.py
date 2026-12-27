@@ -5,6 +5,7 @@ from __future__ import annotations
 DOMAIN = "ezviz_instant_bell"
 
 CONF_REGION = "region"
+CONF_TOKEN = "token"  # login token of pyezvizapi 2.x, kept so a restart needs no new login
 CONF_DEVICES = "devices"
 CONF_NAMES = "names"
 CONF_POLL_INTERVAL = "poll_interval"

@@ -29,6 +29,7 @@ from .const import (
     CONF_NAMES,
     CONF_POLL_INTERVAL,
     CONF_REGION,
+    CONF_TOKEN,
     CONF_SAVE_CLIPS,
     CONF_WAKE_STREAM_MINUTES,
     CONF_DETECTION_PICTURE_DAYS,
@@ -67,8 +68,8 @@ from .const import (
     SIGNAL_PICTURE,
     UNLOCK_COOLDOWN,
 )
-from . import detection_pictures, ezviz, state
-from .alarms import LEARNED_KEYS, detection_kind, is_detection, kinds_for
+from . import detection_pictures, ezviz, library, state
+from .alarms import KINDS_BY_KEY, LEARNED_KEYS, detection_kind, is_detection, kinds_for, matches
 from .device_api import DeviceApi
 from .clips import ClipStore
 from .recordings import Recording, channel_serial, clip_id, day_window, recordings_from_answer
@@ -84,6 +85,7 @@ from .parsing import (
     KIND_PERSON,
     KIND_RING,
     MAX_EVENT_AGE,
+    RING_SUBTYPE,
     BellEvent,
     EventDeduper,
     NewMessageTracker,
@@ -99,6 +101,7 @@ _LOGGER = logging.getLogger(__name__)
 # Start of an event picture the door station encrypted (Image/Video Encryption on).
 ENCRYPTED_PICTURE = b"hikencodepicture"
 
+TOKEN_SAVE_TIMEOUT = 10  # seconds a library thread waits for a new token to be stored
 POLL_WARN_AFTER = 5  # consecutive poll failures before a warning is logged
 RECENT_MESSAGES = 20  # list entries kept for the diagnostics
 
@@ -398,10 +401,38 @@ class InstantBellHub:
         return await self.hass.async_add_executor_job(_run)
 
     async def async_relogin(self) -> None:
-        """Log in again with the stored password (an expired session otherwise stays broken)."""
+        """Log in again with the stored password (an expired session otherwise stays broken).
+
+        Push belongs to the old session, so it is stopped and started again on the new one.
+        """
         storage = Path(self.hass.config.path(".storage"))
         code = await self.hass.async_add_executor_job(resolve_feature_code, storage)
+        mqtt, self._mqtt = self._mqtt, None
+        self.push_connected = False
+        if mqtt is not None:
+            await self.hass.async_add_executor_job(self._stop_push, mqtt)
         await self.hass.async_add_executor_job(self._login, code)
+        await self.hass.async_add_executor_job(self._start_push)
+
+    def _store_token(self, token: dict[str, Any]) -> None:
+        """Keep a new login token in the entry (called from the library's threads).
+
+        With pyezvizapi 2.x the next start goes on from it instead of a new
+        password login, and push needs it. Waits until it is stored, as the
+        library asks, but not forever: HA may be stopping.
+        """
+
+        async def _save() -> None:
+            if self.entry.data.get(CONF_TOKEN) != token:
+                self.hass.config_entries.async_update_entry(
+                    self.entry, data={**self.entry.data, CONF_TOKEN: token}
+                )
+
+        future = asyncio.run_coroutine_threadsafe(_save(), self.hass.loop)
+        try:
+            future.result(timeout=TOKEN_SAVE_TIMEOUT)
+        except Exception as err:  # noqa: BLE001 - a lost token only costs a new login
+            _LOGGER.debug("Storing the EZVIZ login token failed: %s", err)
 
     # ------------------------------------------------------------------
     # Blocking helpers (run in the executor)
@@ -414,8 +445,10 @@ class InstantBellHub:
                 self._account,
                 self.entry.data["password"],
                 self.entry.data.get(CONF_REGION, DEFAULT_REGION),
+                token=self.entry.data.get(CONF_TOKEN),
+                on_token_updated=self._store_token,
             )
-        except (ezviz.InvalidAuth, ezviz.NeedsCode) as err:
+        except (ezviz.InvalidAuth, ezviz.NeedsCode, ezviz.NeedsCaptcha) as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except ezviz.CannotConnect as err:
             raise ConfigEntryNotReady(f"Cannot reach EZVIZ: {err}") from err
@@ -429,6 +462,17 @@ class InstantBellHub:
         except Exception as err:  # noqa: BLE001 - library raises several types
             self._mqtt = None
             _LOGGER.warning("EZVIZ push could not start, rings still work: %s", err)
+
+    def push_diagnostics(self) -> dict[str, Any] | None:
+        """State of the push worker of pyezvizapi 2.x (None with 1.0.x or without push)."""
+        read = getattr(self._mqtt, "get_push_diagnostics", None)
+        if read is None:
+            return None
+        try:
+            answer = read()
+        except Exception as err:  # noqa: BLE001
+            return {"error": type(err).__name__}
+        return dict(answer) if isinstance(answer, dict) else None
 
     @staticmethod
     def _stop_push(mqtt: Any) -> None:
@@ -447,7 +491,7 @@ class InstantBellHub:
         Left to itself, the library asks the cloud for the camera key for every
         encrypted picture, and EZVIZ mails a security code for each request.
         """
-        from pyezvizapi.utils import decrypt_image
+        decrypt_image = library.symbol("decrypt_image")
 
         with self._call_lock:
             data = self._client.download_alarm_image(url, serial, decrypt=False)
@@ -560,11 +604,37 @@ class InstantBellHub:
             self.recent_messages.popitem(last=False)
 
     @callback
+    def ring_from_status(self, serial: str, alarm_name: Any, occurred: datetime, picture: Any) -> None:
+        """A ring seen as the door station's latest alarm becomes a ``ring`` event too.
+
+        Normally the message list brings the ring first. Some HP7 kits never put it
+        there (#36) while the latest alarm does show it; the deduper drops the
+        second of the two when both arrive.
+        """
+        if not matches(KINDS_BY_KEY["doorbell_ringing"], alarm_name):
+            return
+        self._handle_event(
+            BellEvent(
+                serial=serial,
+                kind=KIND_RING,
+                occurred=occurred,
+                title=str(alarm_name),
+                picture_url=picture if isinstance(picture, str) and picture.startswith("http") else None,
+                source="status",
+                code=RING_SUBTYPE,
+            )
+        )
+
+    @callback
     def _handle_event(self, event: BellEvent) -> None:
         if not any(same_device(event.serial, s) for s in self.serials):
+            _LOGGER.debug("EZVIZ %s from %s via %s ignored: not a chosen door station", event.kind, event.serial, event.source)
             return
         now = dt_util.now()
-        if is_stale(event, now) or not self._dedupe.is_new(event, now):
+        if is_stale(event, now):
+            _LOGGER.debug("EZVIZ %s from %s via %s ignored: too old (%s)", event.kind, event.serial, event.source, event.occurred)
+            return
+        if not self._dedupe.is_new(event, now):
             return
         _LOGGER.debug("EZVIZ event: %s from %s via %s", event.kind, event.serial, event.source)
         serial = next(s for s in self.serials if same_device(event.serial, s))

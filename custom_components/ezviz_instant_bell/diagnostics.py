@@ -15,11 +15,11 @@ from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import HomeAssistant
 
 from . import InstantBellConfigEntry
-from .const import CONF_MONITOR_SERIALS, CONF_STREAM_TOKEN
+from .const import CONF_MONITOR_SERIALS, CONF_STREAM_TOKEN, CONF_TOKEN
 from .keys import CONF_KEY, CONF_KEYS
 from .state import read_setting_values
 
-TO_REDACT = {"username", "password", CONF_KEY, CONF_KEYS, CONF_MONITOR_SERIALS, CONF_STREAM_TOKEN, "names", "devices"}
+TO_REDACT = {"username", "password", CONF_TOKEN, CONF_KEY, CONF_KEYS, CONF_MONITOR_SERIALS, CONF_STREAM_TOKEN, "names", "devices"}
 
 # Status values that say nothing about the people or the network.
 SAFE_STATUS = {
@@ -75,6 +75,8 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Instant
             "options": async_redact_data(dict(entry.options), TO_REDACT),
         },
         "push_connected": hub.push_connected,
+        # Health of the channel-99 push of pyezvizapi 2.x (no credentials in it), to check rings (#36).
+        "push": hub.push_diagnostics(),
         "cloud_online": hub.cloud_online,
         "stored_for_local_use": {f"door_{n}": sorted(hub.stream.remembered.get(s.split("-")[0].upper(), {})) for n, s in enumerate(hub.serials, start=1)},
         "last_update_ok": coordinator.last_update_success if coordinator is not None else None,

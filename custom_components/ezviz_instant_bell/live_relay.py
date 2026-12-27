@@ -57,9 +57,15 @@ import time
 from typing import TYPE_CHECKING, Any, List, Optional
 
 from ._pes import PACK_START, PesParser, cut_to_packet_start, keep_clear_video_pes, ps_from_keyframe, ps_from_pack
-from pyezvizapi.cloud_stream import open_cloud_stream
 
+from . import library
 from .const import DOMAIN
+
+
+def open_cloud_stream(*args: Any, **kwargs: Any) -> Any:
+    """pyezvizapi's cloud video opener, wherever the installed version keeps it."""
+    return library.symbol("open_cloud_stream")(*args, **kwargs)
+
 from .live_aac import SETTLE_FRAMES, AacDecryptor
 from .live_io import _free_local_port, _mk_drain, _put_sentinel, _sender_thread, _start_local_listener
 from .live_nal import (
@@ -779,11 +785,9 @@ class StreamRelay:
         if self._decrypt_key is None or self._decrypt_failed:
             return body
         try:
-            from pyezvizapi.stream import (
-                decrypt_hikvision_ps_video,
-                detect_hikvision_ps_video_nalu_header_size,
-                mpeg_ps_decryptable_prefix_length,
-            )
+            decrypt_hikvision_ps_video = library.symbol("decrypt_hikvision_ps_video")
+            detect_hikvision_ps_video_nalu_header_size = library.symbol("detect_hikvision_ps_video_nalu_header_size")
+            mpeg_ps_decryptable_prefix_length = library.symbol("mpeg_ps_decryptable_prefix_length")
 
             self._decrypt_buf.extend(body)
             head = cut_to_packet_start(self._decrypt_buf)

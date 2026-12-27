@@ -43,6 +43,7 @@
     "error": {
       "invalid_auth": "The account or password was not accepted.",
       "invalid_code": "The verification code was not accepted.",
+      "captcha_required": "EZVIZ asks for an image check (Terminal Protection), which Home Assistant cannot show. Turn off Terminal Protection in the EZVIZ app, log in here, then turn it on again.",
       "cannot_connect": "EZVIZ could not be reached."
     },
     "abort": {

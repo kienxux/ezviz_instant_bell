@@ -18,7 +18,7 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
-from custom_components.ezviz_instant_bell import ezviz
+from custom_components.ezviz_instant_bell import ezviz, library
 from custom_components.ezviz_instant_bell.recordings import parse_clip_id
 from custom_components.ezviz_instant_bell.const import DOMAIN, EVENT_UNLOCK, EVENT_UNLOCK_LEGACY, LEGACY_DOMAIN
 
@@ -1191,7 +1191,7 @@ async def test_an_encrypted_picture_is_decrypted_with_the_stored_key(hass: HomeA
     entry = await setup(hass, client, {"encryption_key": "ABC123"})
     client.picture = b"hikencodepicture" + b"x" * 32
     client.cam_key_answers = []
-    with patch("pyezvizapi.utils.decrypt_image", return_value=b"JPEG") as decrypt:
+    with patch(f"{library.place('decrypt_image')}.decrypt_image", return_value=b"JPEG") as decrypt:
         data = await entry.runtime_data.async_download_picture("https://example.invalid/p", SERIAL)
     assert data == b"JPEG" and decrypt.call_args.args == (client.picture, "ABC123")
     assert client.cam_key_calls == []
@@ -1267,8 +1267,8 @@ async def test_lan_key_and_ip(hass: HomeAssistant, client: FakeClient) -> None:
     class Endpoint:
         host = "192.168.1.50"
 
-    with patch("pyezvizapi.cas.EzvizCAS", FakeCas), patch("requests.post") as post, patch(
-        "pyezvizapi.local_stream._local_sdk_endpoint_from_client", return_value=Endpoint()
+    with patch(f"{library.place('EzvizCAS')}.EzvizCAS", FakeCas), patch("requests.post") as post, patch(
+        f"{library.place('_local_sdk_endpoint_from_client')}._local_sdk_endpoint_from_client", return_value=Endpoint()
     ):
         key = await hass.async_add_executor_job(support.fetch_lan_aes_key, SERIAL)
         ip = await hass.async_add_executor_job(support.get_local_ip, SERIAL)
@@ -1276,11 +1276,11 @@ async def test_lan_key_and_ip(hass: HomeAssistant, client: FakeClient) -> None:
     assert post.call_args.kwargs["data"] == {"sessionId": "sid"}
     assert support.get_related_device(SERIAL) == "BE0000002"
     # the address is remembered when the cloud does not answer
-    with patch("pyezvizapi.local_stream._local_sdk_endpoint_from_client", side_effect=RuntimeError("504")):
+    with patch(f"{library.place('_local_sdk_endpoint_from_client')}._local_sdk_endpoint_from_client", side_effect=RuntimeError("504")):
         assert await hass.async_add_executor_job(support.get_local_ip, SERIAL, True) == "192.168.1.50"
     # what was fetched once starts the next local stream without the cloud
-    with patch("pyezvizapi.cas.EzvizCAS", side_effect=AssertionError("cloud asked")), patch(
-        "pyezvizapi.local_stream._local_sdk_endpoint_from_client", side_effect=AssertionError("cloud asked")
+    with patch(f"{library.place('EzvizCAS')}.EzvizCAS", side_effect=AssertionError("cloud asked")), patch(
+        f"{library.place('_local_sdk_endpoint_from_client')}._local_sdk_endpoint_from_client", side_effect=AssertionError("cloud asked")
     ):
         assert await hass.async_add_executor_job(support.fetch_lan_aes_key, SERIAL) == b"0123456789abcdef"
         assert await hass.async_add_executor_job(support.get_local_ip, SERIAL) == "192.168.1.50"
@@ -1290,7 +1290,7 @@ async def test_lan_key_and_ip(hass: HomeAssistant, client: FakeClient) -> None:
             return {"Response": {"Session": {"@Key": "fedcba9876543210"}}}
 
     # asked again after the door station refused: the new key replaces the stored one
-    with patch("pyezvizapi.cas.EzvizCAS", NewCas), patch("requests.post"):
+    with patch(f"{library.place('EzvizCAS')}.EzvizCAS", NewCas), patch("requests.post"):
         assert await hass.async_add_executor_job(support.fetch_lan_aes_key, SERIAL, True) == b"fedcba9876543210"
     assert support.remembered["BE0000001"]["lan_key"] == "fedcba9876543210"
 
@@ -1306,7 +1306,7 @@ async def test_lan_key_refused_gives_a_hint(hass: HomeAssistant, client: FakeCli
         def cas_get_encryption(self, serial):
             return {"Response": {"Result": "1052175"}}
 
-    with patch("pyezvizapi.cas.EzvizCAS", FakeCas), patch("requests.post"):
+    with patch(f"{library.place('EzvizCAS')}.EzvizCAS", FakeCas), patch("requests.post"):
         with pytest.raises(RuntimeError, match="Encryption"):
             await hass.async_add_executor_job(support.fetch_lan_aes_key, SERIAL)
 
@@ -2312,8 +2312,8 @@ async def test_what_the_local_video_needs_is_stored(hass: HomeAssistant, client:
     class Endpoint:
         host = "192.168.1.50"
 
-    with patch("pyezvizapi.cas.EzvizCAS", FakeCas), patch("requests.post"), patch(
-        "pyezvizapi.local_stream._local_sdk_endpoint_from_client", return_value=Endpoint()
+    with patch(f"{library.place('EzvizCAS')}.EzvizCAS", FakeCas), patch("requests.post"), patch(
+        f"{library.place('_local_sdk_endpoint_from_client')}._local_sdk_endpoint_from_client", return_value=Endpoint()
     ):
         await hass.async_add_executor_job(support.fetch_lan_aes_key, SERIAL)
         await hass.async_add_executor_job(support.get_local_ip, SERIAL)
@@ -2385,3 +2385,168 @@ async def test_opening_while_offline_says_why_it_cannot(hass: HomeAssistant, has
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(DOMAIN, "unlock_door", {}, blocking=True)
     assert err.value.translation_key == "cloud_unreachable"
+
+
+# --- pyezvizapi 2.x: channel-99 login token (#33) -------------------------------
+
+
+class Channel99Client(FakeClient):
+    """A client of pyezvizapi 2.x: its login token is stored with the entry."""
+
+    def enable_channel99(self, sms_code=None):
+        return {}
+
+    def export_token(self):
+        return {"session_id": "S1", "feature_code": "f" * 32, "push_profile": "android"}
+
+
+async def test_config_flow_stores_the_channel99_token(hass: HomeAssistant) -> None:
+    client = Channel99Client()
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    with patch("custom_components.ezviz_instant_bell.ezviz.login", return_value=client), patch(
+        "custom_components.ezviz_instant_bell.ezviz.list_devices", return_value=DEVICES
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {"username": "user@example.com", "password": "pw", "region": "apiieu.ezvizlife.com"},
+        )
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {"devices": [SERIAL]})
+    assert result["type"] == "create_entry"
+    assert result["data"]["token"]["session_id"] == "S1"
+
+
+async def test_config_flow_without_channel99_stores_no_token(hass: HomeAssistant, client: FakeClient) -> None:
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    with patch("custom_components.ezviz_instant_bell.ezviz.login", return_value=client), patch(
+        "custom_components.ezviz_instant_bell.ezviz.list_devices", return_value=DEVICES
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {"username": "user@example.com", "password": "pw", "region": "apiieu.ezvizlife.com"},
+        )
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {"devices": [SERIAL]})
+    assert "token" not in result["data"]
+
+
+async def test_config_flow_explains_the_image_check(hass: HomeAssistant) -> None:
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    with patch("custom_components.ezviz_instant_bell.ezviz.login", side_effect=ezviz.NeedsCaptcha("image")):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {"username": "user@example.com", "password": "pw", "region": "apiieu.ezvizlife.com"},
+        )
+    assert result["errors"] == {"base": "captcha_required"}
+
+
+async def test_the_code_keeps_its_leading_zero(hass: HomeAssistant, client: FakeClient) -> None:
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    with patch(
+        "custom_components.ezviz_instant_bell.ezviz.login",
+        side_effect=[ezviz.NeedsCode(client), client],
+    ) as login, patch("custom_components.ezviz_instant_bell.ezviz.list_devices", return_value=DEVICES):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {"username": "user@example.com", "password": "pw", "region": "apiieu.ezvizlife.com"},
+        )
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {"code": " 012345 "})
+    assert result["step_id"] == "devices"
+    assert login.call_args.kwargs["sms_code"] == "012345"
+
+
+async def test_a_new_token_is_stored_and_used_at_the_next_start(hass: HomeAssistant, client: FakeClient) -> None:
+    entry = await setup(hass, client)
+    hub = entry.runtime_data
+    token = {"session_id": "S2", "feature_code": "f" * 32}
+    await hass.async_add_executor_job(hub._store_token, token)  # the library calls it from its thread
+    assert entry.data["token"] == token
+    assert entry.data["password"] == "pw"  # the rest of the entry stays
+    with patch("custom_components.ezviz_instant_bell.ezviz.login", return_value=client) as login:
+        await hass.async_add_executor_job(hub._login, "f" * 32)
+    assert login.call_args.kwargs["token"] == token
+    assert login.call_args.kwargs["on_token_updated"] == hub._store_token
+
+
+async def test_diagnostics_hide_the_token_and_show_the_push_health(hass: HomeAssistant, client: FakeClient) -> None:
+    from custom_components.ezviz_instant_bell.diagnostics import async_get_config_entry_diagnostics
+
+    entry = await setup(hass, client)
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "token": {"session_id": "secret-session"}})
+    client.mqtt.get_push_diagnostics = lambda: {"state": "connected", "attempts": 1}
+    diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+    assert "secret-session" not in json.dumps(diagnostics, default=str)
+    assert diagnostics["push"] == {"state": "connected", "attempts": 1}
+
+
+async def test_a_new_login_restarts_push_on_the_new_session(hass: HomeAssistant, client: FakeClient) -> None:
+    entry = await setup(hass, client)
+    old = client.mqtt
+    with patch("custom_components.ezviz_instant_bell.ezviz.login", return_value=client):
+        await entry.runtime_data.async_relogin()
+    assert old.stopped
+    assert client.mqtt is not old and client.mqtt.connected
+    assert entry.runtime_data.push_connected
+
+
+# --- a ring seen only as the latest alarm (#36) ----------------------------------
+
+
+def ring_in_status(api, when=None):
+    """Make the status report a ring as the door station's latest alarm."""
+    read = api.build_status
+    stamp = (when or dt_util.now()).strftime("%Y-%m-%d %H:%M:%S")
+
+    def with_ring(*args, **kwargs):
+        status = read(*args, **kwargs)
+        status["alarm_name"] = "Your doorbell is ringing"
+        status["last_alarm_time"] = stamp
+        status["last_alarm_pic"] = "https://example.invalid/status-pic"
+        return status
+
+    return patch.object(api, "build_status", with_ring)
+
+
+def bell_states(hass: HomeAssistant) -> list:
+    bell = entity_id(hass, "event", "bell")
+    seen: list = []
+    hass.bus.async_listen(
+        "state_changed", callback(lambda e: seen.append(e.data["new_state"]) if e.data["entity_id"] == bell else None)
+    )
+    return seen
+
+
+async def test_a_ring_only_in_the_status_fires_the_ring_event(hass: HomeAssistant, client: FakeClient) -> None:
+    entry = await setup(hass, client)
+    seen = bell_states(hass)
+    with ring_in_status(entry.runtime_data.api):
+        await tick(hass, 16)
+        await tick(hass, 16)  # the same alarm again: no second event
+    rings = [s for s in seen if s.attributes["event_type"] == "ring"]
+    assert len(rings) == 1 and rings[0].attributes["source"] == "status"
+
+
+async def test_a_ring_in_the_list_and_the_status_fires_once(hass: HomeAssistant, client: FakeClient) -> None:
+    entry = await setup(hass, client)
+    seen = bell_states(hass)
+    client.messages = [ring_message("m-both")]
+    await poll_once(hass)
+    with ring_in_status(entry.runtime_data.api):
+        await tick(hass, 16)
+    rings = [s for s in seen if s.attributes["event_type"] == "ring"]
+    assert len(rings) == 1 and rings[0].attributes["source"] == "poll"
+
+
+async def test_a_ring_already_in_the_first_status_is_not_announced(hass: HomeAssistant, client: FakeClient) -> None:
+    client_entry = make_entry()
+    client_entry.add_to_hass(hass)
+    rang = dt_util.now().strftime("%Y-%m-%d %H:%M:%S")
+    with patch("custom_components.ezviz_instant_bell.ezviz.login", return_value=client), patch(
+        "custom_components.ezviz_instant_bell.ezviz.list_devices", return_value=DEVICES
+    ), patch(
+        "custom_components.ezviz_instant_bell.device_api.DeviceApi.build_status",
+        lambda self, *a, **k: {"alarm_name": "Your doorbell is ringing", "last_alarm_time": rang},
+    ):
+        assert await hass.config_entries.async_setup(client_entry.entry_id)
+        await hass.async_block_till_done()
+        seen = bell_states(hass)
+        await tick(hass, 16)
+    assert [s for s in seen if s.attributes.get("event_type") == "ring"] == []

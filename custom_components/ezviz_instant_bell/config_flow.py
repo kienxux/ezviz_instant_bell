@@ -42,6 +42,7 @@ from .const import (
     CONF_RELAY_BIND,
     CONF_RELAY_PORT,
     CONF_REGION,
+    CONF_TOKEN,
     CONF_SAVE_CLIPS,
     CONF_NEW_STREAM_TOKEN,
     CONF_SHARE_STREAM,
@@ -93,7 +94,7 @@ class InstantBellConfigFlow(ConfigFlow, domain=DOMAIN):
         self._devices: dict[str, dict[str, str]] = {}
         self._preselect: list[str] = []
 
-    async def _async_login(self, sms_code: int | None = None) -> None:
+    async def _async_login(self, sms_code: str | None = None) -> None:
         """Log in; raises the ezviz exceptions."""
         code = await self.hass.async_add_executor_job(
             resolve_feature_code, Path(self.hass.config.path(".storage"))
@@ -127,6 +128,8 @@ class InstantBellConfigFlow(ConfigFlow, domain=DOMAIN):
                 return await self.async_step_code()
             except ezviz.InvalidAuth:
                 errors["base"] = "invalid_auth"
+            except ezviz.NeedsCaptcha:
+                errors["base"] = "captcha_required"
             except ezviz.CannotConnect:
                 errors["base"] = "cannot_connect"
             else:
@@ -159,11 +162,16 @@ class InstantBellConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             try:
-                await self._async_login(sms_code=int(user_input["code"]))
+                code = str(user_input["code"]).strip()
+                if not code.isascii() or not code.isdigit():
+                    raise ValueError(code)
+                await self._async_login(sms_code=code)  # a string: a leading 0 counts
             except (ValueError, ezviz.InvalidAuth):
                 errors["base"] = "invalid_code"
             except ezviz.NeedsCode:
                 errors["base"] = "invalid_code"
+            except ezviz.NeedsCaptcha:
+                errors["base"] = "captcha_required"
             except ezviz.CannotConnect:
                 errors["base"] = "cannot_connect"
             else:
@@ -195,6 +203,7 @@ class InstantBellConfigFlow(ConfigFlow, domain=DOMAIN):
                     self._get_reconfigure_entry(),
                     data_updates={
                         "password": self._password,
+                        **self._token_data(),
                         CONF_REGION: self._region,
                         CONF_DEVICES: chosen,
                         CONF_NAMES: {s: self._devices[s]["name"] for s in chosen},
@@ -205,6 +214,7 @@ class InstantBellConfigFlow(ConfigFlow, domain=DOMAIN):
                 data={
                     "username": self._username,
                     "password": self._password,
+                    **self._token_data(),
                     CONF_REGION: self._region,
                     CONF_DEVICES: chosen,
                     CONF_NAMES: {s: self._devices[s]["name"] for s in chosen},
@@ -254,6 +264,8 @@ class InstantBellConfigFlow(ConfigFlow, domain=DOMAIN):
                 return await self.async_step_code()
             except ezviz.InvalidAuth:
                 errors["base"] = "invalid_auth"
+            except ezviz.NeedsCaptcha:
+                errors["base"] = "captcha_required"
             except ezviz.CannotConnect:
                 errors["base"] = "cannot_connect"
             else:
@@ -298,6 +310,8 @@ class InstantBellConfigFlow(ConfigFlow, domain=DOMAIN):
                 return await self.async_step_code()
             except ezviz.InvalidAuth:
                 errors["base"] = "invalid_auth"
+            except ezviz.NeedsCaptcha:
+                errors["base"] = "captcha_required"
             except ezviz.CannotConnect:
                 errors["base"] = "cannot_connect"
             else:
@@ -317,8 +331,13 @@ class InstantBellConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def _finish_reauth(self) -> ConfigFlowResult:
         return self.async_update_reload_and_abort(
-            self._get_reauth_entry(), data_updates={"password": self._password}
+            self._get_reauth_entry(), data_updates={"password": self._password, **self._token_data()}
         )
+
+    def _token_data(self) -> dict[str, Any]:
+        """The new login's token for the entry (pyezvizapi 2.x), so the start needs no new login."""
+        token = ezviz.token_of(self._client) if self._client is not None else None
+        return {CONF_TOKEN: token} if token else {}
 
     # -- options ------------------------------------------------------
 
