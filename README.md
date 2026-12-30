@@ -35,6 +35,7 @@ A Home Assistant integration for the **EZVIZ HP7 and CP7 video intercoms**: the 
 - [What you get](#what-you-get)
 - [Rings and notifications](#rings-and-notifications)
 - [Visitor log card](#visitor-log-card)
+- [Two-way talk](#two-way-talk)
 - [Recordings and pictures](#recordings-and-pictures)
 - [Live video](#live-video)
 - [Frigate and go2rtc](#frigate-and-go2rtc)
@@ -74,6 +75,8 @@ If the search finds nothing: HACS refreshes its store list every few hours, and 
 If the login says that EZVIZ asks for an image check: that is **Terminal Protection** of your account, and Home Assistant cannot show the image. Turn Terminal Protection off in the EZVIZ app, log in here, then turn it on again.
 
 Logging in registers one new terminal named `Hassio` in your EZVIZ account. EZVIZ allows 10 terminals per account; the integration keeps a stable ID so that restarts and Docker do not fill the slots, and warns you before the limit is reached.
+
+**Moving over from [ezviz_hp7](https://github.com/Bobsilvio/ezviz_hp7)?** This integration does not take over its entities, so you get new entity IDs and dashboards and automations need updating. Remove ezviz_hp7 (and its devices) first, so the new entities do not end in `_2`. *Settings > Entities* finds where an old entity ID is still used. The unlock event `ezviz_hp7_unlock` is still fired, so automations on it keep working.
 
 To change the login, the region or the chosen door stations later, use **Reconfigure** in the three-dot menu of the integration. Everything else is in the [options](#options).
 
@@ -156,9 +159,39 @@ days: 2                      # 1 to 7, default 1
 show_unlock: true            # show the open button(s), default true (asks to confirm)
 unlock: door                 # door, gate or both, default door
 event_entity: event.front_door_doorbell   # optional: reload the moment a ring arrives
+ack_entity: input_datetime.door_log_read   # optional: a Read button (see below)
+unread_only: true            # with ack_entity: show only what came after the last Read
+talk: true                   # the Answer row (see Two-way talk), default true
+play_sound: true             # play the door station's sound during a call, default true
 ```
 
+**Read button.** Create a *Date and time* helper (*Settings > Devices & services > Helpers*) and give it as `ack_entity`. The card then shows **Read**, which stores the time "read up to now", the time of the last Read next to it, a dot on newer events, and a chip that switches between **Unread** and all events. With `unread_only: true` it starts on **Unread**. The helper is an ordinary entity, so an automation or a badge can use it as well.
+
+For chips and badges there is the sensor **Last event**: one word for what happened last (`ring`, `door_unlock`, `gate_open`, `motion`, `person` or `other`), with `time` and `alarm_name` as attributes. It is fed by the events, so it does not turn unavailable when a status read fails, and it keeps its value over a restart.
+
 The open button shows by default; set `show_unlock: false` to hide it, or `unlock: both` for a door and a gate button. With more than one door station, set `serial` so the button knows which one to open. The list refreshes every minute. Pictures and videos are served through signed links that expire after ten minutes.
+
+## Two-way talk
+
+Answer the door from Home Assistant: **Answer** opens a call with the door station, sends your browser's microphone to its speaker and plays what its microphone hears. The Answer row is part of the visitor log card. There is also a card of its own with the live picture above it:
+
+```yaml
+type: custom:ezviz-talk-card
+title: Front door                 # optional
+serial: BE0000001-BE0000002       # optional when there is one door station
+camera_entity: camera.front_door_live   # optional: the live picture above the buttons
+show_unlock: true                 # Open door button, default true
+play_sound: true                  # false: listen through the live video instead
+```
+
+**Mute** stops sending your voice, **Hang up** ends the call. A line under the buttons shows what goes each way.
+
+- **It needs pyezvizapi 3.1 or later**, and Home Assistant 2026.12 ships 2.6. Until a Home Assistant release ships 3.1, the Answer row stays hidden and the talk card says so. The integration does not force the newer library, because the built-in EZVIZ integration of Home Assistant pins 2.6 and the two would replace each other's version at every start. On a Docker install you can install it yourself (`pip install "pyezvizapi>=3.1,<4"` in the container, then restart); an update of the container image undoes that.
+- **The microphone needs HTTPS.** Browsers give no microphone to a page opened over plain HTTP (except on `localhost`). Over HTTP you can still listen.
+- The door station's microphone is quiet on the talk channel; the card raises it automatically. If you listen through the live video anyway, set `play_sound: false`, or you hear the door twice.
+- One call at a time per door station. While the EZVIZ app or the indoor monitor talks with the door station, Answer is refused with a message.
+- The call goes through the EZVIZ talk relay, like the app's, with the relay's older ("legacy") protection: the sound is encrypted, but pyezvizapi calls this protection weak (it has known weaknesses, and the door station's key is not verified). A call is renewed every 55 seconds and when the relay drops the line, which gives a gap of under half a second.
+- Confirmed on a CP5 indoor monitor with a CPD5 door station (EU): the voice from Home Assistant is heard at the door. Not yet confirmed on an HP7; reports are welcome in #41.
 
 ## Recordings and pictures
 
@@ -174,7 +207,7 @@ Open **Media** in the sidebar, choose **EZVIZ HP7 / CP7 Video Intercom**, your d
 
 ### Save the video of every ring
 
-Switch on **Save the video of every ring** in the options and the integration keeps the recording of each ring: after the ring it waits for the door station to finish recording, fetches the video like a played clip, and announces it with the event `ezviz_instant_bell_clip_saved` and the sensor **Last saved clip** (its attributes hold `media_content_id`, which a media player or an automation can play). It is off by default because it makes the door station send a video after every ring; it needs an SD card in the door station and video encryption off. Saved clips share the 500 MB of the clip folder.
+Switch on **Save the video of every ring** in the options and the integration keeps the recording of each ring: after the ring it waits for the door station to finish recording, fetches the video like a played clip, and announces it with the event `ezviz_instant_bell_clip_saved` and the sensor **Last saved clip** (its attributes hold `media_content_id`, which a media player or an automation can play). A ring shortly after a motion has two recordings, the detection recording that was running and the one the ring started; both are kept and announced. The event says what the clip belongs to: `event_kind` (`ring`), `alarm_name`, `event_time`, `recording_type` and `started_by_ring` (true for the recording the ring started). It is off by default because it makes the door station send a video after every ring; it needs an SD card in the door station and video encryption off. Saved clips share the 500 MB of the clip folder.
 
 ### Pictures of events
 
@@ -275,7 +308,7 @@ The **Doorbell** event entity fires `ring`, `door_unlock` and `gate_open`, with 
 | --- | --- |
 | `ezviz_instant_bell_unlock` | The door or gate was opened, with the way it was opened and the card holder's name. `ezviz_hp7_unlock` is fired as well, for automations written against the old name |
 | `ezviz_instant_bell_door_opened` | Someone opened the door or gate from Home Assistant, with the user; also shown in the logbook |
-| `ezviz_instant_bell_clip_saved` | The video of a ring was saved (option **Save the video of every ring**) |
+| `ezviz_instant_bell_clip_saved` | A video of a ring was saved (option **Save the video of every ring**), with `event_kind`, `alarm_name` and `started_by_ring` |
 | `ezviz_instant_bell_picture_saved` | The picture of a motion or person event was saved, with `path` and `media_content_id` |
 
 Actions (`serial` is needed only when you have more than one door station):
@@ -322,6 +355,7 @@ Open them with **Configure** on the integration. Saving reloads the integration,
 - **Download diagnostics** from *Settings > Devices & services > EZVIZ HP7 / CP7 Video Intercom > three dots* and attach the file to your issue. It contains no password, account name, serial numbers, addresses or keys.
 - Switch on debug logging for `custom_components.ezviz_instant_bell` and look for "StreamRelay" (video) lines, and "Shared stream" lines for the addresses for other apps. Remove passwords, keys, tokens and serial numbers before sharing logs.
 - The door station gives its local live video to one client at a time. While Home Assistant holds it, a second program asking the door station directly (another Home Assistant instance, a test tool) is refused, and the log says "already has a LAN live session open". Give other apps the live video through Home Assistant instead (see [Frigate and go2rtc](#frigate-and-go2rtc)).
+- **No sound in the live view, but the recordings have it** (#40): with **Delivery to the browser** on `auto`, a door station that sends H.265 is shown as motion JPEG, which has no sound. Set **Delivery to the browser** to `webrtc` and **Video codec** to `hevc`: the video is then converted to H.264 with the sound. Converting costs CPU, so it can stutter on a weak host such as a Raspberry Pi; **Picture size of the local stream** `sub` helps there.
 - A setup that fails with an unknown value from the device is a bug in this integration: please report it.
 
 ## Privacy and security

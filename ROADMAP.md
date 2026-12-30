@@ -27,7 +27,7 @@ under *Later* has no date. Each item has an issue; add a 👍 there or open a ne
 
 ## Later (ideas, no dates; built if someone asks)
 
-- Two-way audio. The library only knows talk as a capability flag and has no way to send audio, so this needs protocol research with a real door station (see issue #15).
+- Two-way talk works with pyezvizapi 3.1 (1.5.0, #41). Still open: turning it on for everyone once Home Assistant ships pyezvizapi 3.1, and a confirmation on an HP7.
 - A live video card of its own, with play, stop and an automatic stop.
 - `pyezvizapi` 2.x, once Home Assistant's own EZVIZ integration moves to it (both have to use the same version).
 

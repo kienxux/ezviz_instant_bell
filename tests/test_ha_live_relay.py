@@ -1067,3 +1067,11 @@ def test_a_local_source_with_a_stream_key_asks_for_the_pack_sync() -> None:
     with patch.object(cpd7, "Cpd7LanClient", Client), patch.object(cpd7, "StreamDecoder", decoder):
         Cpd7LanSource(api, SERIAL).start()
     assert seen["sync"] is False
+
+
+@pytest.mark.parametrize(("codec", "warned"), [("auto", True), ("hevc", False)])
+def test_hevc_on_webrtc_warns_unless_transcoding_was_chosen(codec: str, warned: bool) -> None:
+    """#41: video codec "hevc" transcodes to H.264 on purpose; the repair would only come back."""
+    r = relay(stream_mode="webrtc", video_codec=codec)
+    r._warn_if_hevc_on_webrtc("hevc")  # noqa: SLF001
+    assert r._warned_hevc_webrtc is warned  # noqa: SLF001

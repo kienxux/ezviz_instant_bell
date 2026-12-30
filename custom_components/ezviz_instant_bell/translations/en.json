@@ -199,6 +199,28 @@
       },
       "last_clip": {
         "name": "Last saved clip"
+      },
+      "last_event": {
+        "name": "Last event",
+        "state": {
+          "ring": "Ring",
+          "door_unlock": "Door unlocked",
+          "gate_open": "Gate opened",
+          "motion": "Motion",
+          "person": "Person",
+          "other": "Other"
+        },
+        "state_attributes": {
+          "time": {
+            "name": "Time"
+          },
+          "alarm_name": {
+            "name": "Alarm name"
+          },
+          "source": {
+            "name": "Source"
+          }
+        }
       }
     },
     "binary_sensor": {

@@ -2,6 +2,16 @@
 
 All notable changes. The newest version is first. Versions follow the `version` in `manifest.json`.
 
+## 1.5.0
+
+- **Two-way talk** (#15, #41): answer the door from Home Assistant. The visitor log card has an **Answer** row, and there is a new **talk card** (`custom:ezviz-talk-card`) with the live picture. Your voice goes through the browser's microphone to the door station's speaker, and its microphone comes back, raised automatically because it is quiet. It goes through the EZVIZ talk relay like the app and needs **pyezvizapi 3.1 or later**, which Home Assistant does not ship yet; until then the Answer row stays hidden. The microphone needs Home Assistant opened over HTTPS. Confirmed on a CP5 monitor with a CPD5 door station. Thanks to Marcelluxx for finding the talk path and the library check that refused these devices (pyEzvizApi#562); the integration works around both that check and an empty "line taken" record of the relay that pyezvizapi 3.1.0 fails on.
+- **Save the video of every ring** keeps every recording of a ring (#38). A ring shortly after a motion has two: the detection recording that was running and the one the ring started. Before, only the first was kept, and the ring's own recording was never announced. `ezviz_instant_bell_clip_saved` now also says what the clip belongs to: `event_kind`, `alarm_name`, `event_time`, `recording_type` and `started_by_ring`.
+- New sensor **Last event** (#39): what happened last as one word (`ring`, `door_unlock`, `gate_open`, `motion`, `person`, `other`), for dashboard chips. It is fed by the events, so a failed status read does not make it unavailable, and it keeps its value over a restart.
+- Visitor log card (#39): with `ack_entity` (a date-and-time helper) it shows a **Read** button, the time of the last Read, a dot on newer events and an **Unread**/all chip; `unread_only: true` starts on Unread.
+- README: how to get sound in the live view of an H.265 door station (#40).
+- README: what to do when moving over from ezviz_hp7 (entity IDs are new).
+- The "HEVC live view on WebRTC mode" repair no longer comes back at every start when **Video codec** is set to `hevc`, which transcodes to H.264 on purpose.
+
 ## 1.4.0
 
 - Fixed: the integration did not start on Home Assistant 2026.12 (#33). Home Assistant 2026.12 ships pyezvizapi 2.6, which moved the parts this integration uses into new modules and dropped the old push registration. The integration now finds them in the old and the new place, so it works with pyezvizapi 1.0.5 (Home Assistant up to 2026.11) and 2.6 or later (from 2026.12). Thanks to cyrillecc, EPinci, cmartin-kavlifoundation and gibiesse for the analysis and the pull requests #34 and #35, on which this builds.

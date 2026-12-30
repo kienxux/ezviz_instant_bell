@@ -187,8 +187,9 @@ async def async_setup_live_entities(
             relay._stream_mode = effective_mode
             hub.stream_modes[serial] = effective_mode
 
-        # Only WebRTC can hit the HEVC-can't-play situation.
-        if effective_mode != "webrtc":
+        # Only WebRTC can hit the HEVC-can't-play situation, and not when the
+        # video codec is set to "hevc", which transcodes on purpose (#41).
+        if effective_mode != "webrtc" or str(options.get(CONF_VIDEO_CODEC) or "auto") == "hevc":
             try:
                 from homeassistant.helpers import issue_registry as ir
 

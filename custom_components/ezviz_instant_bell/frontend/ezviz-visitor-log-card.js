@@ -8,11 +8,22 @@
  *   show_unlock: true        # show the open button(s), default true
  *   unlock: door             # door | gate | both (which buttons), default door
  *   event_entity: event.tor_doorbell   # optional: reload the moment it changes
+ *   ack_entity: input_datetime.door_log_read   # optional: a Read button that stores "read up to now" (#39)
+ *   unread_only: true        # with ack_entity: show only what came after it, default false
+ *   talk: true               # the Answer row to talk with the door station, default true
+ *                            # (shown only when Home Assistant can talk: pyezvizapi 3.1+)
+ *   play_sound: true         # play the door station's sound during a call, default true
  *
  * Everything the cloud sends is put on the page as text, never as HTML.
  */
 const DOMAIN = "ezviz_instant_bell";
+
+// The talk card lives next to this file; this file is the one registered as a
+// dashboard resource, so it brings the talk card along (same version query).
+import(new URL(`./ezviz-talk-card.js${new URL(import.meta.url).search}`, import.meta.url).href)
+  .catch((err) => console.warn("EZVIZ talk card could not be loaded", err));
 const KINDS = { all: "All", ring: "Rings", unlock: "Unlocks", other: "Other" };
+const pad = (n) => String(n).padStart(2, "0");
 const BADGES = { ring: "Ring", unlock: "Unlock", other: "Other" };
 const REFRESH_MS = 60000;
 
@@ -26,7 +37,9 @@ const css = `
   button.on { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: transparent; }
   button.open { background: var(--error-color, #db4437); color: #fff; border-color: transparent; }
   button:disabled { opacity: .5; cursor: default; }
-  .chips { display: flex; gap: 6px; padding: 4px 16px 8px; flex-wrap: wrap; }
+  .chips { display: flex; gap: 6px; padding: 4px 16px 8px; flex-wrap: wrap; align-items: center; }
+  .chips .read { font-size: .85em; color: var(--secondary-text-color); }
+  .row.unread .t::after { content: " •"; color: var(--primary-color); }
   .day { padding: 8px 16px 2px; font-size: .85em; color: var(--secondary-text-color); text-transform: uppercase; }
   .row { display: flex; gap: 12px; align-items: center; padding: 8px 16px; cursor: pointer; }
   .row:hover { background: var(--secondary-background-color); }
@@ -79,7 +92,8 @@ class EzvizVisitorLogCard extends HTMLElement {
   setConfig(config) {
     const days = Number(config.days ?? 1);
     if (!Number.isInteger(days) || days < 1 || days > 7) throw new Error("days must be 1 to 7");
-    this._config = { show_unlock: true, unlock: "door", ...config, days };
+    this._config = { show_unlock: true, unlock: "door", unread_only: false, ...config, days };
+    this._unreadOnly = !!(this._config.ack_entity && this._config.unread_only);
     this._loaded = false;
     this._render();
   }
@@ -90,8 +104,11 @@ class EzvizVisitorLogCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
+    if (this._talk) this._talk.hass = hass;
     const entity = this._config && this._config.event_entity;
     const seen = entity && hass.states[entity] ? hass.states[entity].last_changed : undefined;
+    const ack = this._ackTime();
+    if (ack !== this._ackShown) { this._ackShown = ack; if (this._loaded && !this._overlay) this._render(); }
     if (!this._loaded) this._load();
     else if (entity && seen !== this._watched) this._load();
     this._watched = seen;
@@ -126,6 +143,33 @@ class EzvizVisitorLogCard extends HTMLElement {
       if (this._overlay) this._stale = true;
       else this._render();
     }
+  }
+
+  // When the log was last marked read (ms since 1970), from the input_datetime helper; 0 when never.
+  _ackTime() {
+    const entity = this._config && this._config.ack_entity;
+    const state = entity && this._hass && this._hass.states[entity];
+    if (!state || ["unknown", "unavailable", ""].includes(state.state)) return 0;
+    if (typeof state.attributes.timestamp === "number" && state.attributes.has_date) return state.attributes.timestamp * 1000;
+    const parsed = Date.parse(state.state.replace(" ", "T"));
+    return Number.isNaN(parsed) ? 0 : parsed;
+  }
+
+  async _markRead() {
+    const now = new Date();
+    const datetime = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ` +
+      `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    try {
+      await this._hass.callService("input_datetime", "set_datetime", { entity_id: this._config.ack_entity, datetime });
+    } catch (err) {
+      this._error = (err && err.message) || "Could not mark the log as read";
+      this._render();
+    }
+  }
+
+  _unread(item) {
+    const ack = this._ackTime();
+    return !ack || !item.time || new Date(item.time).getTime() > ack;
   }
 
   async _open(what) {
@@ -174,6 +218,28 @@ class EzvizVisitorLogCard extends HTMLElement {
     return day.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
   }
 
+  // The Answer row: the talk card in its embedded form, kept across redraws so
+  // a refresh of the list does not end a call.
+  _talkRow() {
+    if (!this._talk) {
+      if (!customElements.get("ezviz-talk-card")) {
+        customElements.whenDefined("ezviz-talk-card").then(() => this._render());
+        return null;
+      }
+      this._talk = document.createElement("ezviz-talk-card");
+    }
+    const serial = this._config.serial || "";
+    const key = `${serial}|${this._config.play_sound}`;
+    if (this._talkKey !== key) {
+      this._talkKey = key;
+      const config = { embedded: true, show_unlock: false, play_sound: this._config.play_sound !== false };
+      if (serial) config.serial = serial;
+      this._talk.setConfig(config);
+    }
+    if (this._hass) this._talk.hass = this._hass;
+    return this._talk;
+  }
+
   _render() {
     const root = this.shadowRoot;
     root.replaceChildren(el("style", { textContent: css }));
@@ -189,18 +255,39 @@ class EzvizVisitorLogCard extends HTMLElement {
     }
     head.append(el("button", { textContent: "↻", title: "Refresh", disabled: this._busy, onclick: () => this._load() }));
     card.append(head);
+    if (this._config.talk !== false) {
+      const talk = this._talkRow();
+      if (talk) card.append(talk);
+    }
 
     const chips = el("div", { class: "chips" });
     for (const [key, label] of Object.entries(KINDS)) {
       chips.append(el("button", { class: key === this._filter ? "on" : "", textContent: label,
         onclick: () => { this._filter = key; this._render(); } }));
     }
+    if (this._config.ack_entity) {
+      const ack = this._ackTime();
+      chips.append(el("span", { style: "flex:1" }));
+      chips.append(el("button", { class: this._unreadOnly ? "on" : "", textContent: this._unreadOnly ? "Unread" : "All times",
+        title: "Show only what came after the last Read, or everything",
+        onclick: () => { this._unreadOnly = !this._unreadOnly; this._render(); } }));
+      chips.append(el("button", { textContent: "Read", title: "Mark everything up to now as read", onclick: () => this._markRead() }));
+      if (ack) {
+        const at = new Date(ack);
+        const label = at.toDateString() === new Date().toDateString()
+          ? at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+          : at.toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+        chips.append(el("span", { class: "read", textContent: `Read at ${label}` }));
+      }
+    }
     card.append(chips);
 
     if (this._error) card.append(el("div", { class: "msg err", textContent: this._error }));
-    const shown = this._items.filter((i) => this._filter === "all" || i.kind === this._filter);
+    const shown = this._items.filter((i) => (this._filter === "all" || i.kind === this._filter)
+      && (!this._unreadOnly || this._unread(i)));
     if (!this._error && !shown.length) {
-      card.append(el("div", { class: "msg", textContent: this._loaded && !this._busy ? "Nothing in this period." : "Loading…" }));
+      const empty = this._unreadOnly ? "Nothing new since the last Read." : "Nothing in this period.";
+      card.append(el("div", { class: "msg", textContent: this._loaded && !this._busy ? empty : "Loading…" }));
     }
     let lastDay = "";
     for (const item of shown) {
@@ -211,7 +298,7 @@ class EzvizVisitorLogCard extends HTMLElement {
         ? el("img", { class: "thumb", src: item.picture, loading: "lazy", alt: "" })
         : el("div", { class: "thumb" });
       const sub = [item.title, item.clip_seconds ? `${item.clip_seconds} s video` : ""].filter(Boolean).join(" · ");
-      const row = el("div", { class: "row", onclick: () => playable && this._show(item) },
+      const row = el("div", { class: this._config.ack_entity && this._unread(item) ? "row unread" : "row", onclick: () => playable && this._show(item) },
         thumb,
         el("div", { class: "meta" }, el("div", { class: "t", textContent: this._when(item.time) }), el("div", { class: "s", textContent: sub })),
         el("span", { class: `badge ${item.kind}`, textContent: BADGES[item.kind] || item.kind }));
