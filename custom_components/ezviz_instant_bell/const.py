@@ -138,6 +138,8 @@ RECORDING_DAYS = HISTORY_DAYS
 RECORDING_PAGE_SIZE = 50
 RECORDING_MAX_PAGES = 6
 RECORDING_LIST_TTL_TODAY = 60.0
+# Seconds without a new list request after the device answered DEVICE_EXCEPTION.
+RECORDING_ERROR_PAUSE = 600.0
 RECORDING_LIST_TTL_PAST = 900.0
 CLIP_CACHE_DIR = "ezviz_instant_bell_clips"  # inside .storage
 CLIP_CACHE_MAX_BYTES = 500 * 1024 * 1024
@@ -148,7 +150,10 @@ EVENT_CLIP_SAVED = f"{DOMAIN}_clip_saved"
 SIGNAL_CLIP = f"{DOMAIN}_clip_{{entry_id}}"
 CLIP_SAVE_FIRST_WAIT = 20.0  # seconds after a ring before the SD-card list is looked at
 CLIP_SAVE_POLL = 15.0
-CLIP_SAVE_GIVE_UP = 240.0  # the recording of a ring is looked for this long
+CLIP_SAVE_GIVE_UP = 420.0  # the recording of a ring is looked for this long
+# A recording is finished when its end has not moved for this long. The list
+# shows the end late (over a minute on a CP7, #38), and the ring extends it.
+CLIP_SETTLE = 90.0
 
 # -- saving the pictures of motion and person events (option, off by default) ------
 CONF_SAVE_DETECTION_PICTURES = "save_detection_pictures"

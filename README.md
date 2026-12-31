@@ -120,6 +120,8 @@ Import the blueprint, then create an automation from it:
 
 Choose the doorbell event, the picture, the **Unlock Door** button and the notification service of each phone (for example `notify.mobile_app_my_phone`; add one entry per phone, and whoever taps **Open door** first opens it). It works with the Home Assistant companion app on Android and iPhone. The door opens only if you tap the button for that ring, within a time limit you set. Nothing opens by itself.
 
+Use the complete action name shown in *Developer Tools > Actions*. Companion app actions start with `notify.mobile_app_`: a phone called `my_phone` has `notify.mobile_app_my_phone`, not `notify.my_phone`. A phone whose action does not exist (mistyped, or gone after the phone was renamed) is skipped with a warning in the log, so it cannot stop the message to the others; correct or remove that entry when you see the warning. Blank entries are ignored, and a missing `notify.` in front is added.
+
 ### More notification blueprints
 
 Two variants of the ring blueprint, for when a phone notification is not enough. Neither opens the door.
@@ -145,7 +147,7 @@ Switch on **Motion as an event of the Doorbell entity** and/or **Person as an ev
 
 <p align="center"><img src="docs/visitor-log-card.png" width="360" alt="The visitor log card with rings, an unlock and a motion entry, each with its picture"><br><sub>The card with sample data</sub></p>
 
-A dashboard card that lists the rings, unlocks and other events of the last days, newest first, each with its picture and, when the door station recorded it, the video from the SD card. Tap a row to see the picture or play the video; the chips filter by kind.
+One card for the door: the live picture, **Answer** to talk, **Open door**, and the rings, unlocks, motion and other events of the last days, newest first, each with its picture and, when the door station recorded it, the video from the SD card. Tap a row to see the picture or play the video; the chips filter by kind. Each part can be switched on or off, and the labels follow the language of Home Assistant (English, French and German; English for the others).
 
 The integration adds the card by itself: it puts `/ezviz_instant_bell_static/ezviz-visitor-log-card.js` into *Settings > Dashboards > Resources*, keeps its version up to date and takes it out again when you remove the integration (reload the browser once after installing). If your resources are kept in YAML, it loads the card without touching them; a browser that stays open while Home Assistant restarts then needs a reload.
 
@@ -155,7 +157,9 @@ Add it with *Edit dashboard > Add card > EZVIZ visitor log*, or in YAML:
 type: custom:ezviz-visitor-log-card
 title: Front door            # optional
 serial: BE0000001-BE0000002  # optional; all door stations when left out
-days: 2                      # 1 to 7, default 1
+camera_entity: camera.front_door_live   # optional: the live picture at the top
+days: 2                      # 0 to 7, default 1; 0 shows no list (picture, talk and buttons only)
+day_picker: true             # with days > 1: D, D-1, ... chips to show one day at a time
 show_unlock: true            # show the open button(s), default true (asks to confirm)
 unlock: door                 # door, gate or both, default door
 event_entity: event.front_door_doorbell   # optional: reload the moment a ring arrives
@@ -163,7 +167,22 @@ ack_entity: input_datetime.door_log_read   # optional: a Read button (see below)
 unread_only: true            # with ack_entity: show only what came after the last Read
 talk: true                   # the Answer row (see Two-way talk), default true
 play_sound: true             # play the door station's sound during a call, default true
+duck: true                   # turn the door's sound down while you speak, default true
 ```
+
+**Languages.** The card's labels follow the language of Home Assistant: English, French and German. To change any label, or for another language, give your own under `labels:`. The keys are the `TEXTS` of the [card file](custom_components/ezviz_instant_bell/frontend/ezviz-visitor-log-card.js) and of the [talk card](custom_components/ezviz_instant_bell/frontend/ezviz-talk-card.js), for example:
+
+```yaml
+labels:
+  title: Entrée
+  day: Auj.
+  read: Vu
+  answer: Décrocher
+```
+
+The integration's own names (entities, options, messages) are translated into English, German and French.
+
+**Day picker.** With `day_picker: true` the card shows one day at a time: **D** is today, **D-1** yesterday, up to the number of `days` (in French **J**, in German **T**). Today keeps the unread view of `unread_only`; an older day shows all of it.
 
 **Read button.** Create a *Date and time* helper (*Settings > Devices & services > Helpers*) and give it as `ack_entity`. The card then shows **Read**, which stores the time "read up to now", the time of the last Read next to it, a dot on newer events, and a chip that switches between **Unread** and all events. With `unread_only: true` it starts on **Unread**. The helper is an ordinary entity, so an automation or a badge can use it as well.
 
@@ -182,13 +201,15 @@ serial: BE0000001-BE0000002       # optional when there is one door station
 camera_entity: camera.front_door_live   # optional: the live picture above the buttons
 show_unlock: true                 # Open door button, default true
 play_sound: true                  # false: listen through the live video instead
+duck: true                        # turn the door's sound down while you speak
 ```
 
-**Mute** stops sending your voice, **Hang up** ends the call. A line under the buttons shows what goes each way.
+**Mute** stops sending your voice, **Hang up** ends the call. A line under the buttons shows what goes each way. The visitor log card does all of this too (with `camera_entity` for the picture); the talk card stays for dashboards that already use it.
 
 - **It needs pyezvizapi 3.1 or later**, and Home Assistant 2026.12 ships 2.6. Until a Home Assistant release ships 3.1, the Answer row stays hidden and the talk card says so. The integration does not force the newer library, because the built-in EZVIZ integration of Home Assistant pins 2.6 and the two would replace each other's version at every start. On a Docker install you can install it yourself (`pip install "pyezvizapi>=3.1,<4"` in the container, then restart); an update of the container image undoes that.
 - **The microphone needs HTTPS.** Browsers give no microphone to a page opened over plain HTTP (except on `localhost`). Over HTTP you can still listen.
 - The door station's microphone is quiet on the talk channel; the card raises it automatically. If you listen through the live video anyway, set `play_sound: false`, or you hear the door twice.
+- While you speak, the door's sound is turned down (to 15 %, until 1.2 s after you stop). Otherwise you would hear your own voice come back from the door's microphone, raised by the automatic gain. Set `duck: false` on the card to hear the door all the time.
 - One call at a time per door station. While the EZVIZ app or the indoor monitor talks with the door station, Answer is refused with a message.
 - The call goes through the EZVIZ talk relay, like the app's, with the relay's older ("legacy") protection: the sound is encrypted, but pyezvizapi calls this protection weak (it has known weaknesses, and the door station's key is not verified). A call is renewed every 55 seconds and when the relay drops the line, which gives a gap of under half a second.
 - Confirmed on a CP5 indoor monitor with a CPD5 door station (EU): the voice from Home Assistant is heard at the door. Not yet confirmed on an HP7; reports are welcome in #41.
@@ -316,6 +337,7 @@ Actions (`serial` is needed only when you have more than one door station):
 | Action | What it does |
 | --- | --- |
 | `ezviz_instant_bell.unlock_door` / `unlock_gate` | Opens the door or the gate |
+| `ezviz_instant_bell.notify_phones` | Sends one message (`title`, `message`, `data`) to several `phones` (notify actions); one that does not exist is skipped with a warning instead of stopping the automation. The ring blueprint uses it |
 | `ezviz_instant_bell.take_snapshot` | Saves a picture taken now from the live video, over the LAN without the cloud, under **Media > My media**; fires `ezviz_instant_bell_picture_saved` |
 | `ezviz_instant_bell.fetch_encryption_key` | Gets the key for encrypted video: without `code`, EZVIZ e-mails a 4-digit code; call it again with that code. Administrators only |
 | `ezviz_instant_bell.set_video_encryption` | Turns the door station's video encryption on or off (`enable`, `verification_code`). Administrators only |

@@ -239,7 +239,7 @@ class LastClipSensor(InstantBellEntity, SensorEntity):
         if info is None:
             return None
         keys = ("media_content_id", "clip_id", "seconds", "bytes", "message_id", "event_kind", "alarm_name",
-                "event_time", "recording_type", "started_by_ring")
+                "event_time", "recording_type", "started_by_ring", "ring_clip")
         return {k: info.get(k) for k in keys}
 
 

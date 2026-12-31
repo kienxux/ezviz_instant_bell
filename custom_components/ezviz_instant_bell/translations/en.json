@@ -495,6 +495,28 @@
           "description": "Serial number of the doorbell. Optional when only one is set up."
         }
       }
+    },
+    "notify_phones": {
+      "name": "Notify phones",
+      "description": "Send one message to several phones. A notify action that does not exist (a renamed or mistyped phone) is skipped with a warning in the log, so the other phones still get the message. Only notify actions are called; the ring notification blueprint uses this.",
+      "fields": {
+        "phones": {
+          "name": "Phones",
+          "description": "The notify actions of the phones, e.g. notify.mobile_app_my_phone. The notify. in front may be left out."
+        },
+        "title": {
+          "name": "Title",
+          "description": "Title of the notification."
+        },
+        "message": {
+          "name": "Message",
+          "description": "Text of the notification."
+        },
+        "data": {
+          "name": "Data",
+          "description": "Extra data for the companion app, such as image and actions."
+        }
+      }
     }
   }
 }

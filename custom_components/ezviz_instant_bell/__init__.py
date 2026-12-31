@@ -41,6 +41,14 @@ PLATFORMS = [
 type InstantBellConfigEntry = ConfigEntry[InstantBellHub]
 
 SERVICE_SCHEMA = vol.Schema({vol.Optional("serial"): cv.string})
+NOTIFY_PHONES_SCHEMA = vol.Schema(
+    {
+        vol.Required("phones"): vol.All(cv.ensure_list, [cv.string]),
+        vol.Optional("title"): cv.string,
+        vol.Required("message"): cv.string,
+        vol.Optional("data"): dict,
+    }
+)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -155,7 +163,40 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     hass.services.async_register(DOMAIN, "unlock_door", unlock_door, SERVICE_SCHEMA)
     hass.services.async_register(DOMAIN, "unlock_gate", unlock_gate, SERVICE_SCHEMA)
+    async def notify_phones(call: ServiceCall) -> None:
+        """Send one message to several phones, skipping notify actions that do not exist.
+
+        A blueprint cannot do this itself: calling an action that is not
+        registered (a renamed or mistyped phone) stops the automation even with
+        continue_on_error, and templates cannot ask whether an action exists.
+        Only ``notify.*`` actions are called.
+        """
+        payload = {key: call.data[key] for key in ("title", "message", "data") if key in call.data}
+        sent = 0
+        for raw in call.data["phones"]:
+            name = raw.strip()
+            if not name:
+                continue
+            if not name.startswith("notify."):
+                name = f"notify.{name}"
+            service = name.split(".", 1)[1]
+            if not service or not hass.services.has_service("notify", service):
+                _LOGGER.warning(
+                    "Ring notification: %s does not exist (renamed or mistyped phone?); the others are still notified."
+                    " Use the full name from Developer Tools > Actions, like notify.mobile_app_my_phone.",
+                    name,
+                )
+                continue
+            try:
+                await hass.services.async_call("notify", service, payload, blocking=True, context=call.context)
+                sent += 1
+            except HomeAssistantError as err:
+                _LOGGER.warning("Ring notification to %s failed: %s", name, err)
+        if not sent:
+            _LOGGER.warning("Ring notification reached no phone; check the phones in the automation.")
+
     hass.services.async_register(DOMAIN, "take_snapshot", take_snapshot, SERVICE_SCHEMA)
+    hass.services.async_register(DOMAIN, "notify_phones", notify_phones, NOTIFY_PHONES_SCHEMA)
     async_register_admin_service(
         hass,
         DOMAIN,
