@@ -120,6 +120,8 @@ Import the blueprint, then create an automation from it:
 
 Choose the doorbell event, the picture, the **Unlock Door** button and the notification service of each phone (for example `notify.mobile_app_my_phone`; add one entry per phone, and whoever taps **Open door** first opens it). It works with the Home Assistant companion app on Android and iPhone. The door opens only if you tap the button for that ring, within a time limit you set. Nothing opens by itself.
 
+Use the complete action name shown in *Developer Tools > Actions*. Companion app actions start with `notify.mobile_app_`: a phone called `my_phone` has `notify.mobile_app_my_phone`, not `notify.my_phone`. A phone whose action does not exist (mistyped, or gone after the phone was renamed) is skipped with a warning in the log, so it cannot stop the message to the others; correct or remove that entry when you see the warning. Blank entries are ignored, and a missing `notify.` in front is added.
+
 ### More notification blueprints
 
 Two variants of the ring blueprint, for when a phone notification is not enough. Neither opens the door.
@@ -167,6 +169,18 @@ talk: true                   # the Answer row (see Two-way talk), default true
 play_sound: true             # play the door station's sound during a call, default true
 duck: true                   # turn the door's sound down while you speak, default true
 ```
+
+**Languages.** The card's labels follow the language of Home Assistant: English, French and German. To change any label, or for another language, give your own under `labels:`. The keys are the `TEXTS` of the [card file](custom_components/ezviz_instant_bell/frontend/ezviz-visitor-log-card.js) and of the [talk card](custom_components/ezviz_instant_bell/frontend/ezviz-talk-card.js), for example:
+
+```yaml
+labels:
+  title: Entrée
+  day: Auj.
+  read: Vu
+  answer: Décrocher
+```
+
+The integration's own names (entities, options, messages) are translated into English, German and French.
 
 **Day picker.** With `day_picker: true` the card shows one day at a time: **D** is today, **D-1** yesterday, up to the number of `days` (in French **J**, in German **T**). Today keeps the unread view of `unread_only`; an older day shows all of it.
 
@@ -323,6 +337,7 @@ Actions (`serial` is needed only when you have more than one door station):
 | Action | What it does |
 | --- | --- |
 | `ezviz_instant_bell.unlock_door` / `unlock_gate` | Opens the door or the gate |
+| `ezviz_instant_bell.notify_phones` | Sends one message (`title`, `message`, `data`) to several `phones` (notify actions); one that does not exist is skipped with a warning instead of stopping the automation. The ring blueprint uses it |
 | `ezviz_instant_bell.take_snapshot` | Saves a picture taken now from the live video, over the LAN without the cloud, under **Media > My media**; fires `ezviz_instant_bell_picture_saved` |
 | `ezviz_instant_bell.fetch_encryption_key` | Gets the key for encrypted video: without `code`, EZVIZ e-mails a 4-digit code; call it again with that code. Administrators only |
 | `ezviz_instant_bell.set_video_encryption` | Turns the door station's video encryption on or off (`enable`, `verification_code`). Administrators only |

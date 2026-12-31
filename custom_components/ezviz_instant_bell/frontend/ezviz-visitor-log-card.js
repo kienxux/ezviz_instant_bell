@@ -18,7 +18,9 @@
  *   duck: true               # turn the door's sound down while you speak, default true
  *
  * The labels follow the language of Home Assistant (English, French, German;
- * English for the others).
+ * English for the others). Any of them can be set with `labels:`, e.g.
+ *   labels: { day: "Auj.", read: "Vu", answer: "Décrocher" }
+ * (the keys are those of TEXTS below and of the talk card).
  *
  * Everything the cloud sends is put on the page as text, never as HTML.
  */
@@ -145,7 +147,8 @@ class EzvizVisitorLogCard extends HTMLElement {
   }
 
   _t(key, values = {}) {
-    const text = (TEXTS[this._lang] && TEXTS[this._lang][key]) || TEXTS.en[key] || key;
+    const own = this._config && this._config.labels && this._config.labels[key];
+    const text = own || (TEXTS[this._lang] && TEXTS[this._lang][key]) || TEXTS.en[key] || key;
     return text.replace(/\{(\w+)\}/g, (_m, name) => String(values[name] ?? ""));
   }
 
@@ -319,11 +322,12 @@ class EzvizVisitorLogCard extends HTMLElement {
       this._talk = document.createElement("ezviz-talk-card");
     }
     const serial = this._config.serial || "";
-    const key = `${serial}|${this._config.play_sound}|${this._config.duck}`;
+    const key = `${serial}|${this._config.play_sound}|${this._config.duck}|${JSON.stringify(this._config.labels || {})}`;
     if (this._talkKey !== key) {
       this._talkKey = key;
       const config = { embedded: true, show_unlock: false, play_sound: this._config.play_sound !== false,
         duck: this._config.duck !== false };
+      if (this._config.labels) config.labels = this._config.labels; // the same labels: map serves both
       if (serial) config.serial = serial;
       this._talk.setConfig(config);
     }

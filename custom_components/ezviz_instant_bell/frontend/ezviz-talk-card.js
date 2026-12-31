@@ -174,7 +174,8 @@ class EzvizTalkCard extends HTMLElement {
   static getStubConfig() { return {}; }
 
   _t(key, values = {}) {
-    const text = (TEXTS[this._lang] && TEXTS[this._lang][key]) || TEXTS.en[key] || key;
+    const own = this._config && this._config.labels && this._config.labels[key];
+    const text = own || (TEXTS[this._lang] && TEXTS[this._lang][key]) || TEXTS.en[key] || key;
     return text.replace(/\{(\w+)\}/g, (_m, name) => String(values[name] ?? ""));
   }
 

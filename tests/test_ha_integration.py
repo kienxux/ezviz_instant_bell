@@ -1723,6 +1723,27 @@ async def test_blueprint_sends_the_notification_on_the_first_ring(
         target.unlink(missing_ok=True)
 
 
+async def test_blueprint_skips_an_unknown_phone_action(
+    hass: HomeAssistant, client: FakeClient
+) -> None:
+    """A removed or mistyped phone must not stop the remaining recipients."""
+    from pytest_homeassistant_custom_component.common import async_mock_service
+
+    entry = await setup(hass, client)
+    notify_a = async_mock_service(hass, "notify", "mobile_app_a")
+    target = await setup_blueprint_automation(
+        hass, entry, ["notify.my_phone", "notify.mobile_app_a"]
+    )
+    try:
+        client.messages = [ring_message("first")]
+        await poll_once(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        await tick(hass, 1)
+        assert len(notify_a) == 1
+    finally:
+        target.unlink(missing_ok=True)
+
+
 # --- the ring blueprint variants (issue #10) ----------------------------------
 
 

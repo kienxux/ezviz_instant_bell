@@ -1,0 +1,522 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connexion à EZVIZ",
+        "description": "Utilisez le compte auquel appartient la sonnette. La connexion enregistre ce Home Assistant comme un terminal EZVIZ.",
+        "data": {
+          "username": "E-mail ou téléphone",
+          "password": "Mot de passe",
+          "region": "Région"
+        }
+      },
+      "code": {
+        "title": "Code de vérification",
+        "description": "EZVIZ vous a envoyé un code de vérification. Saisissez-le ici.",
+        "data": {
+          "code": "Code de vérification"
+        }
+      },
+      "devices": {
+        "title": "Choisissez votre sonnette",
+        "description": "Choisissez la platine de rue. Pour un HP7 ou un CP7, c'est l'entrée marquée BDoorBell ; s'il n'y en a pas, celle marquée DBScreen. Le moniteur intérieur est trouvé automatiquement. Les autres caméras et sonnettes EZVIZ du compte peuvent aussi être choisies : elles ont les événements, les images, les enregistrements et la vidéo en direct, mais pas de boutons d'ouverture ni de réglages du carillon (non testé sur du vrai matériel).",
+        "data": {
+          "devices": "Sonnettes"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Se reconnecter",
+        "description": "La connexion de {username} ne fonctionne plus. Saisissez le mot de passe actuel.",
+        "data": {
+          "password": "Mot de passe"
+        }
+      },
+      "reconfigure": {
+        "title": "Changer la connexion EZVIZ ou les sonnettes",
+        "description": "Compte : {username}. Laissez le mot de passe vide pour garder l'actuel. L'étape suivante permet de choisir à nouveau les sonnettes.",
+        "data": {
+          "password": "Mot de passe",
+          "region": "Région"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Le compte ou le mot de passe n'a pas été accepté.",
+      "invalid_code": "Le code de vérification n'a pas été accepté.",
+      "captcha_required": "EZVIZ demande une vérification par image (Protection du terminal), que Home Assistant ne peut pas afficher. Désactivez la Protection du terminal dans l'application EZVIZ, connectez-vous ici, puis réactivez-la.",
+      "cannot_connect": "EZVIZ est injoignable."
+    },
+    "abort": {
+      "already_configured": "Ce compte est déjà configuré.",
+      "no_devices": "Aucun appareil trouvé sur ce compte.",
+      "cannot_connect": "EZVIZ est injoignable.",
+      "reauth_successful": "Connexion mise à jour.",
+      "reconfigure_successful": "Les réglages ont été mis à jour."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options",
+        "description": "L'enregistrement recharge l'intégration, les changements s'appliquent donc tout de suite.\n\nAdresses pour d'autres applications (elles fonctionnent tant que **Permettre à d'autres applications de lire la vidéo en direct** est activé, sous *Autres applications*) :\n{stream_addresses}",
+        "data": {
+          "poll_interval": "Intervalle de vérification des sonneries (secondes)",
+          "door_lock_no": "Numéro de serrure de la porte",
+          "gate_lock_no": "Numéro de serrure du portail",
+          "monitor_serials": "Numéros de série des moniteurs intérieurs"
+        },
+        "data_description": {
+          "poll_interval": "Fréquence à laquelle EZVIZ est interrogé pour les nouvelles sonneries. Plus court = notification plus rapide.",
+          "door_lock_no": "Normalement 2 sur un HP7 / CP7.",
+          "gate_lock_no": "Normalement 1 sur un HP7 / CP7.",
+          "monitor_serials": "Laissez vide pour trouver le moniteur automatiquement. Sinon, listez les numéros de série séparés par des virgules (pour une maison avec plusieurs moniteurs)."
+        },
+        "sections": {
+          "events": {
+            "name": "Sonneries, enregistrements et images",
+            "data": {
+              "save_clips": "Enregistrer la vidéo de chaque sonnerie",
+              "save_detection_pictures": "Enregistrer l'image de chaque mouvement et de chaque personne dans le dossier média",
+              "detection_picture_days": "Garder les images enregistrées pendant (jours)",
+              "motion_events": "Mouvement comme événement de l'entité Sonnette",
+              "person_events": "Personne comme événement de l'entité Sonnette"
+            },
+            "data_description": {
+              "save_clips": "Désactivé par défaut. Après chaque sonnerie, l'enregistrement est récupéré sur la carte SD et conservé. Un clip enregistré est annoncé par l'événement ezviz_instant_bell_clip_saved et le capteur Dernier clip enregistré. Nécessite une carte SD dans la platine et le chiffrement vidéo désactivé ; les clips comptent dans les 500 Mo autorisés pour le dossier des clips.",
+              "save_detection_pictures": "Désactivé par défaut. Les images apparaissent sous Médias > Mes médias > ezviz_instant_bell, un dossier par platine et par jour, environ 5 à 12 secondes après l'événement ; chacune est annoncée par l'événement ezviz_instant_bell_picture_saved. Les sonneries et les ouvertures de porte ne sont pas enregistrées ici. Les événements que la platine signale (mouvement, détection humaine) se règlent dans l'application EZVIZ.",
+              "detection_picture_days": "Les dossiers des jours plus anciens sont supprimés. Seul le dossier de l'intégration est concerné.",
+              "motion_events": "Désactivé par défaut. L'entité d'événement émet alors aussi motion, quelques secondes après que la platine l'a signalé (cela vient de la liste des messages, comme une sonnerie). Les événements que la platine signale se règlent dans l'application EZVIZ.",
+              "person_events": "Désactivé par défaut. Comme le mouvement, pour la détection humaine. Mouvement et personne se distinguent par le nom du message ; un message non reconnu reste Autre."
+            }
+          },
+          "live_video": {
+            "name": "Vidéo en direct",
+            "data": {
+              "stream_source": "Source",
+              "stream_mode": "Envoi au navigateur",
+              "video_codec": "Codec vidéo",
+              "stream_quality": "Taille d'image du flux local",
+              "encryption_key": "Clé de chiffrement",
+              "wake_stream_minutes": "Ouvrir la vidéo en direct à une sonnerie pendant (minutes)",
+              "keep_stream_open": "Garder la vidéo en direct ouverte en permanence"
+            },
+            "data_description": {
+              "stream_source": "cloud : par le relais EZVIZ. local : directement depuis la platine sur votre réseau, même quand le cloud EZVIZ est en panne ; Home Assistant doit être sur le même réseau. auto : d'abord local, puis cloud.",
+              "stream_mode": "auto regarde la vidéo une fois : H.264 utilise le flux de Home Assistant (son, faible délai), H.265 utilise le MJPEG (tous les navigateurs, sans son). webrtc et mjpeg imposent l'un des deux.",
+              "video_codec": "auto le détecte. h264 pour un firmware H.264. hevc convertit le H.265 en H.264 pour le flux de Home Assistant ; hevc_copy transmet le H.265 tel quel (machines peu puissantes, Frigate, Safari).",
+              "stream_quality": "main : taille complète. sub : la petite image de la platine, bien moins coûteuse à décoder ; utilisez-la si la vidéo prend du retard sur une machine peu puissante comme un Raspberry Pi. Uniquement pour la source locale.",
+              "encryption_key": "Nécessaire seulement quand la platine chiffre sa vidéo et que la clé ne peut pas être récupérée chez EZVIZ (voir l'avis de réparation ou l'action fetch_encryption_key). En général, le code de vérification de 6 caractères sur l'étiquette de la platine. Elle déchiffre la vidéo des deux sources.",
+              "wake_stream_minutes": "0 = désactivé. À une sonnerie (et à un mouvement ou une personne, si ces événements sont activés), la vidéo en direct est ouverte tout de suite et gardée ouverte aussi longtemps, pour qu'elle s'affiche sans attendre quand vous regardez. Fonctionne avec toutes les sources ; par le cloud, elle utilise de l'envoi de données tant qu'elle est ouverte.",
+              "keep_stream_open": "Désactivé par défaut. La vidéo en direct reste alors ouverte jour et nuit, comme Frigate la garde, et s'affiche tout de suite. Fonctionne seulement avec la source local ; avec cloud ou auto, c'est ignoré, car la vidéo serait envoyée à EZVIZ en permanence. Coûte un peu de CPU dans Home Assistant, davantage quand la vidéo est chiffrée."
+            }
+          },
+          "other_apps": {
+            "name": "Autres applications (go2rtc, Frigate)",
+            "data": {
+              "share_stream": "Permettre à d'autres applications de lire la vidéo en direct (go2rtc, Frigate)",
+              "new_stream_token": "Créer un nouveau jeton",
+              "relay_port": "Port fixe du relais",
+              "relay_bind": "Hôte d'écoute du relais"
+            },
+            "data_description": {
+              "share_stream": "Désactivé par défaut. D'autres applications lisent alors la vidéo en direct aux adresses ci-dessus, via le serveur web de Home Assistant : la première en MPEG-TS avec le son, la seconde en MJPEG. Quiconque a une adresse peut regarder, gardez-la donc comme un mot de passe. Un mauvais jeton compte comme une connexion échouée. Lire une adresse ouvre la vidéo en direct, comme ouvrir la caméra Live.",
+              "new_stream_token": "Les adresses données jusqu'ici cessent de fonctionner ; les nouvelles s'affichent la prochaine fois que vous ouvrez ces options.",
+              "relay_port": "0 choisit un port libre à chaque démarrage. Un port fixe n'est utile que pour lire le socket du relais depuis une autre machine.",
+              "relay_bind": "127.0.0.1 (par défaut) garde le relais sur cet ordinateur. 0.0.0.0 permet à d'autres machines de lire le socket du relais sur le port fixe, sans mot de passe ; un avis de réparation le signale tant que c'est réglé ainsi. Les adresses avec un jeton sont la voie la plus sûre."
+            }
+          },
+          "troubleshooting": {
+            "name": "Dépannage",
+            "data": {
+              "aggressive_mpegts": "Répéter les en-têtes du flux avant chaque image clé",
+              "diagnostic_dumps": "Écrire des fichiers de diagnostic"
+            },
+            "data_description": {
+              "aggressive_mpegts": "Activez-le si le journal affiche « Immediate exit requested ». Désactivé par défaut.",
+              "diagnostic_dumps": "Écrit le début du flux dans deux fichiers .bin du dossier de configuration, pour un rapport de bug vidéo. Sinon, laissez-le désactivé."
+            }
+          }
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "name": {
+        "name": "Nom de l'appareil"
+      },
+      "version": {
+        "name": "Firmware"
+      },
+      "status": {
+        "name": "État",
+        "state": {
+          "online": "en ligne",
+          "offline": "hors ligne"
+        }
+      },
+      "signal": {
+        "name": "Signal WiFi"
+      },
+      "ssid": {
+        "name": "SSID WiFi"
+      },
+      "local_ip": {
+        "name": "IP locale"
+      },
+      "wan_ip": {
+        "name": "IP WAN"
+      },
+      "motion": {
+        "name": "Mouvement",
+        "state": {
+          "detected": "détecté",
+          "none": "aucun"
+        }
+      },
+      "last_alarm_time": {
+        "name": "Dernière alarme"
+      },
+      "alarm_name": {
+        "name": "Type de la dernière alarme"
+      },
+      "seconds_last_trigger": {
+        "name": "Secondes depuis le dernier mouvement"
+      },
+      "upgrade_available": {
+        "name": "Mise à jour disponible",
+        "state": {
+          "yes": "oui",
+          "no": "non"
+        }
+      },
+      "mic_volume": {
+        "name": "Volume du micro"
+      },
+      "terminals": {
+        "name": "Terminaux utilisés",
+        "unit_of_measurement": "terminaux"
+      },
+      "last_clip": {
+        "name": "Dernier clip enregistré"
+      },
+      "last_event": {
+        "name": "Dernier événement",
+        "state": {
+          "ring": "Sonnerie",
+          "door_unlock": "Porte ouverte",
+          "gate_open": "Portail ouvert",
+          "motion": "Mouvement",
+          "person": "Personne",
+          "other": "Autre"
+        },
+        "state_attributes": {
+          "time": {
+            "name": "Heure"
+          },
+          "alarm_name": {
+            "name": "Nom de l'alarme"
+          },
+          "source": {
+            "name": "Source"
+          }
+        }
+      }
+    },
+    "binary_sensor": {
+      "motion_trigger": {
+        "name": "Détection de mouvement"
+      },
+      "smart_detection_alarm": {
+        "name": "Alarme de détection intelligente"
+      },
+      "intelligent_detection_alarm": {
+        "name": "Détection intelligente"
+      },
+      "doorbell_ringing": {
+        "name": "Sonnette qui sonne"
+      },
+      "gate_open": {
+        "name": "Portail ouvert"
+      },
+      "unlock_lock": {
+        "name": "Porte déverrouillée"
+      },
+      "unlock_rfid": {
+        "name": "Ouverture par badge RFID"
+      },
+      "unlock_face": {
+        "name": "Ouverture par visage"
+      },
+      "unlock_palm": {
+        "name": "Ouverture par paume"
+      },
+      "unlock_code": {
+        "name": "Ouverture par code"
+      },
+      "unlock_app": {
+        "name": "Ouverture par l'application"
+      },
+      "feature_mute": {
+        "name": "Muet"
+      },
+      "feature_loitering": {
+        "name": "Détection de rôdeur"
+      },
+      "feature_stranger_detection": {
+        "name": "Détection d'inconnu"
+      },
+      "feature_human_detection": {
+        "name": "Détection humaine"
+      }
+    },
+    "button": {
+      "unlock_gate": {
+        "name": "Déverrouiller le portail"
+      },
+      "unlock_door": {
+        "name": "Déverrouiller la porte"
+      },
+      "open_door": {
+        "name": "Ouvrir la porte"
+      },
+      "open_gate": {
+        "name": "Ouvrir le portail"
+      }
+    },
+    "switch": {
+      "chime_sound": {
+        "name": "Carillon de la sonnette"
+      },
+      "chime_sound_monitor": {
+        "name": "Carillon du moniteur intérieur"
+      },
+      "dnd": {
+        "name": "Ne pas déranger"
+      },
+      "privacy": {
+        "name": "Confidentialité"
+      },
+      "defence": {
+        "name": "Armé"
+      },
+      "label_light": {
+        "name": "Éclairage du porte-nom"
+      },
+      "indicator_light": {
+        "name": "Voyant de la sonnette"
+      },
+      "keypad_backlight": {
+        "name": "Rétroéclairage du clavier"
+      },
+      "chime_pir": {
+        "name": "Alerte sonore de mouvement"
+      },
+      "chime_pir_monitor": {
+        "name": "Alerte sonore de mouvement du moniteur"
+      }
+    },
+    "number": {
+      "chime_volume": {
+        "name": "Volume de la sonnette"
+      },
+      "chime_volume_monitor": {
+        "name": "Volume du moniteur"
+      },
+      "chime_ringtone": {
+        "name": "Sonnerie de la sonnette"
+      },
+      "chime_pir_ringtone": {
+        "name": "Sonnerie de mouvement"
+      },
+      "chime_ringtone_monitor": {
+        "name": "Sonnerie de la sonnette sur le moniteur"
+      },
+      "chime_pir_ringtone_monitor": {
+        "name": "Sonnerie de mouvement sur le moniteur"
+      }
+    },
+    "camera": {
+      "last_snapshot": {
+        "name": "Dernière capture"
+      },
+      "live": {
+        "name": "Direct"
+      }
+    },
+    "event": {
+      "bell": {
+        "name": "Sonnette",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "ring": "Sonnerie",
+              "door_unlock": "Porte ouverte",
+              "gate_open": "Portail ouvert",
+              "motion": "Mouvement",
+              "person": "Personne",
+              "other": "Autre"
+            }
+          }
+        }
+      }
+    },
+    "image": {
+      "last_picture": {
+        "name": "Dernière image"
+      }
+    }
+  },
+  "exceptions": {
+    "unlock_failed": {
+      "message": "Impossible d'ouvrir la serrure : {error}"
+    },
+    "setting_failed": {
+      "message": "Impossible de modifier le réglage : {error}"
+    },
+    "no_such_doorbell": {
+      "message": "Aucune sonnette avec ce numéro de série n'est configurée."
+    },
+    "serial_needed": {
+      "message": "Plusieurs sonnettes sont configurées : indiquez le numéro de série."
+    },
+    "history_failed": {
+      "message": "Impossible de lire la liste des événements chez EZVIZ : {error}"
+    },
+    "recordings_failed": {
+      "message": "Impossible de lire les enregistrements de la carte SD chez EZVIZ : {error}"
+    },
+    "cloud_unreachable": {
+      "message": "EZVIZ est injoignable pour le moment, il faut donc attendre. La vidéo en direct locale fonctionne toujours."
+    }
+  },
+  "issues": {
+    "terminals_almost_full": {
+      "title": "Emplacements de terminaux EZVIZ presque épuisés",
+      "description": "{count} terminaux sur {limit} sont enregistrés sur ce compte EZVIZ. Quand tous sont pris, les nouvelles connexions échouent. Ouvrez l'application EZVIZ, allez dans les appareils connectés de votre compte et supprimez ceux que vous n'utilisez plus."
+    },
+    "hevc_webrtc": {
+      "title": "Vidéo en direct HEVC en mode WebRTC",
+      "description": "La sonnette {serial} diffuse en HEVC/H.265, mais le mode de flux est réglé sur WebRTC. Les navigateurs ne peuvent pas afficher le HEVC en WebRTC et go2rtc doit transcoder, ce qui échoue sur les machines peu puissantes (écran gris ou « connection refused »).\n\nOuvrez Configurer sur l'intégration et réglez le mode de flux sur « mjpeg » (indépendant du codec, sans go2rtc), puis rechargez. Sinon, pour garder WebRTC, réglez le codec vidéo sur « hevc » pour transcoder en H.264."
+    },
+    "stream_encrypted": {
+      "title": "L'appareil chiffre le flux vidéo",
+      "description": "La sonnette {serial} brouille le flux vidéo (le chiffrement image/vidéo est activé). Le conteneur reste lisible mais le contenu est brouillé, ffmpeg ne peut donc pas décoder et la vidéo en direct reste noire.\n\nOuvrez l'application EZVIZ → l'appareil → Paramètres → **Chiffrement image/vidéo** et désactivez-le (il demande le code à 6 lettres de l'appareil). Remarque : une mise à jour du firmware ou de l'application peut le réactiver sans prévenir."
+    },
+    "encryption_otp": {
+      "title": "Code de chiffrement nécessaire pour {serial}",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Saisissez le code qu'EZVIZ vous a envoyé par e-mail",
+            "description": "La sonnette {serial} chiffre sa vidéo, et EZVIZ vient d'envoyer un code de sécurité à 4 chiffres (objet « [Device Encryption] Security Code ») à l'adresse de votre compte. Ce code déverrouille le flux et expire au bout d'environ 30 minutes.\n\nSaisissez-le ci-dessous. N'utilisez **pas** le code de 6 caractères imprimé sur l'étiquette de l'appareil : ce firmware le refuse. Valider un champ vide demande un nouveau code à EZVIZ.",
+            "data": {
+              "code": "Code de sécurité reçu par e-mail"
+            }
+          }
+        },
+        "error": {
+          "invalid_code": "EZVIZ n'a pas accepté ce code. Il a sans doute expiré : validez un champ vide pour en recevoir un nouveau.",
+          "resent": "Un nouveau code a été envoyé. Consultez vos e-mails et saisissez-le ici."
+        },
+        "abort": {
+          "no_device": "Cette sonnette n'est plus configurée dans Home Assistant."
+        }
+      }
+    },
+    "cloud_offline": {
+      "title": "EZVIZ est injoignable ({title})",
+      "description": "EZVIZ n'a pas répondu au démarrage de Home Assistant, cette intégration fonctionne donc seulement avec la connexion locale : la vidéo en direct locale fonctionne avec la clé enregistrée, tandis que les sonneries, l'ouverture, les réglages, les enregistrements et les images attendent le cloud. Une nouvelle connexion est tentée toutes les 5 minutes, et tout repart de lui-même quand EZVIZ répond. Si cela dure, vérifiez la connexion internet de Home Assistant."
+    },
+    "open_relay": {
+      "title": "Le relais de la vidéo en direct est ouvert à votre réseau",
+      "description": "Dans les options de {title}, l'**hôte d'écoute du relais** est `{host}`. Le relais n'a pas de mot de passe, donc toute personne qui peut joindre cette adresse peut regarder la vidéo en direct de votre platine. go2rtc et Frigate peuvent la lire via Home Assistant avec un jeton à la place : dans les options, sous *Autres applications*, activez **Permettre à d'autres applications de lire la vidéo en direct (go2rtc, Frigate)** et remettez l'hôte d'écoute sur `127.0.0.1`. Cet avis disparaît quand le relais n'écoute que sur cet ordinateur."
+    }
+  },
+  "services": {
+    "unlock_door": {
+      "name": "Déverrouiller la porte",
+      "description": "Ouvre la porte.",
+      "fields": {
+        "serial": {
+          "name": "Numéro de série",
+          "description": "Numéro de série de la sonnette. Facultatif quand une seule est configurée."
+        }
+      }
+    },
+    "unlock_gate": {
+      "name": "Déverrouiller le portail",
+      "description": "Ouvre le portail.",
+      "fields": {
+        "serial": {
+          "name": "Numéro de série",
+          "description": "Numéro de série de la sonnette. Facultatif quand une seule est configurée."
+        }
+      }
+    },
+    "set_video_encryption": {
+      "name": "Régler le chiffrement vidéo",
+      "description": "Active ou désactive le chiffrement image/vidéo de la platine. Tant qu'il est activé, la vidéo en direct a besoin de la clé de la caméra (voir fetch_encryption_key) et les enregistrements de la carte SD ne peuvent pas être lus. Cela modifie un réglage de sécurité de l'appareil.",
+      "fields": {
+        "serial": {
+          "name": "Numéro de série",
+          "description": "Numéro de série de la sonnette. Facultatif quand une seule est configurée."
+        },
+        "enable": {
+          "name": "Chiffrement activé",
+          "description": "Activé pour chiffrer, désactivé pour arrêter le chiffrement."
+        },
+        "verification_code": {
+          "name": "Code de vérification",
+          "description": "Le code de 6 caractères sur l'étiquette de l'appareil, ou le code court qu'EZVIZ envoie par e-mail sur les firmwares récents."
+        }
+      }
+    },
+    "fetch_encryption_key": {
+      "name": "Récupérer la clé de chiffrement",
+      "description": "Récupère la clé qui déchiffre la vidéo d'une sonnette chiffrée. Appelez-la une fois sans code (EZVIZ envoie un code à usage unique par e-mail), puis à nouveau avec le code.",
+      "fields": {
+        "serial": {
+          "name": "Platine de rue",
+          "description": "Numéro de série de la platine. Nécessaire quand le compte en a plusieurs."
+        },
+        "code": {
+          "name": "Code",
+          "description": "Le code à 4 chiffres de l'e-mail. Laissez vide pour en recevoir un."
+        }
+      }
+    },
+    "take_snapshot": {
+      "name": "Prendre une capture",
+      "description": "Enregistre une image prise maintenant depuis la vidéo en direct, par le réseau local sans le cloud EZVIZ. Elle va sous Médias > Mes médias et émet ezviz_instant_bell_picture_saved, comme les images des événements. Quand la vidéo en direct ne donne rien, la dernière image d'événement est enregistrée à la place.",
+      "fields": {
+        "serial": {
+          "name": "Numéro de série",
+          "description": "Numéro de série de la sonnette. Facultatif quand une seule est configurée."
+        }
+      }
+    },
+    "notify_phones": {
+      "name": "Notifier les téléphones",
+      "description": "Envoie un message à plusieurs téléphones. Une action de notification qui n'existe pas (un téléphone renommé ou mal saisi) est ignorée avec un avertissement dans le journal, pour que les autres téléphones reçoivent quand même le message. Seules les actions notify sont appelées ; le blueprint de sonnerie l'utilise.",
+      "fields": {
+        "phones": {
+          "name": "Téléphones",
+          "description": "Les actions notify des téléphones, par ex. notify.mobile_app_mon_telephone. Le notify. du début peut être omis."
+        },
+        "title": {
+          "name": "Titre",
+          "description": "Titre de la notification."
+        },
+        "message": {
+          "name": "Message",
+          "description": "Texte de la notification."
+        },
+        "data": {
+          "name": "Données",
+          "description": "Données supplémentaires pour l'application compagnon, comme l'image et les actions."
+        }
+      }
+    }
+  }
+}

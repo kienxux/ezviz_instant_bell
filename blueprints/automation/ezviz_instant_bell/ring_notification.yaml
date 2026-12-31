@@ -34,8 +34,10 @@ blueprint:
       description: >
         The service of the companion app of each phone that should get the message,
         for example notify.mobile_app_my_phone (always starts with mobile_app_; in
-        Tools > Actions, search "notify"). Add one entry per
-        phone. The first person who taps "Open door" opens it.
+        Tools > Actions, search "notify"). Copy the complete action name; a phone
+        name such as notify.my_phone is not enough. Add one entry per phone. Missing,
+        renamed, and mistyped actions are skipped, so they cannot stop notifications
+        to the other phones. The first person who taps "Open door" opens it.
       selector:
         text:
           multiple: true
@@ -95,22 +97,24 @@ actions:
     timeout:
       seconds: !input picture_wait
     continue_on_timeout: true
-  - repeat:
-      for_each: "{{ notify_services }}"
-      sequence:
-        - action: "{{ repeat.item }}"
-          continue_on_error: true
-          data:
-            title: Someone is at the door
-            message: The doorbell rang.
-            data:
-              tag: ezviz_instant_bell_ring
-              image: "{{ state_attr(picture_entity, 'entity_picture') }}"
-              attachment:
-                url: "{{ state_attr(picture_entity, 'entity_picture') }}"
-              actions:
-                - action: "{{ action_id }}"
-                  title: Open door
+  # One action for all phones: it skips a phone whose notify action does not
+  # exist (renamed or mistyped). Calling such an action from here would stop
+  # the automation even with continue_on_error, and no template can tell
+  # whether an action exists, so the integration does the check.
+  - action: ezviz_instant_bell.notify_phones
+    continue_on_error: true
+    data:
+      phones: "{{ notify_services }}"
+      title: Someone is at the door
+      message: The doorbell rang.
+      data:
+        tag: ezviz_instant_bell_ring
+        image: "{{ state_attr(picture_entity, 'entity_picture') }}"
+        attachment:
+          url: "{{ state_attr(picture_entity, 'entity_picture') }}"
+        actions:
+          - action: "{{ action_id }}"
+            title: Open door
   - wait_for_trigger:
       - trigger: event
         event_type: mobile_app_notification_action

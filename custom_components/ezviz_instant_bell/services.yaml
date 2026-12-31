@@ -40,3 +40,23 @@ take_snapshot:
       required: false
       selector:
         text:
+
+notify_phones:
+  fields:
+    phones:
+      required: true
+      selector:
+        text:
+          multiple: true
+    title:
+      required: false
+      selector:
+        text:
+    message:
+      required: true
+      selector:
+        text:
+    data:
+      required: false
+      selector:
+        object:
