@@ -2243,6 +2243,9 @@ async def test_two_rings_of_one_visit_announce_the_recording_once(hass: HomeAssi
     async_dispatcher_connect(hass, hub.signal_event, lambda event: rings.append(event))
     with patch("custom_components.ezviz_instant_bell.hub.CLIP_SAVE_FIRST_WAIT", 0), patch(
         "custom_components.ezviz_instant_bell.hub.CLIP_SAVE_POLL", 0.01
+    ), patch(
+        # the second ring waits for a recording of its own no longer than this
+        "custom_components.ezviz_instant_bell.hub.CLIP_MATCH_SECONDS", 0
     ), patch.object(hub.clips, "_ffmpeg", return_value=fake_ffmpeg(tmp_path)), patch(
         "custom_components.ezviz_instant_bell.clips.open_playback", return_value=_Playback()
     ), patch(
@@ -2550,3 +2553,135 @@ async def test_a_ring_already_in_the_first_status_is_not_announced(hass: HomeAss
         seen = bell_states(hass)
         await tick(hass, 16)
     assert [s for s in seen if s.attributes.get("event_type") == "ring"] == []
+
+
+async def test_talk_info_says_when_the_library_is_too_old(hass: HomeAssistant, client: FakeClient, hass_ws_client) -> None:
+    await setup(hass, client)
+    ws = await hass_ws_client(hass)
+    with patch("custom_components.ezviz_instant_bell.talk_api.library_has_talk", return_value=False):
+        await ws.send_json({"id": 1, "type": f"{DOMAIN}/talk/info"})
+        answer = await ws.receive_json()
+        assert answer["result"]["unavailable"] == "library"
+        assert [d["serial"] for d in answer["result"]["doors"]] == [SERIAL]
+        await ws.send_json({"id": 2, "type": f"{DOMAIN}/talk/start"})
+        assert (await ws.receive_json())["error"]["code"] == "not_supported"
+
+
+async def test_talk_call_feeds_the_microphone_and_ends_on_unsubscribe(
+    hass: HomeAssistant, client: FakeClient, hass_ws_client
+) -> None:
+    import base64
+
+    started: list = []
+
+    class FakeTalk:
+        def __init__(self, _client, serial, *, on_audio, on_state, **_kw) -> None:
+            self.serial, self.on_audio, self.on_state = serial, on_audio, on_state
+            self.fed: list[bytes] = []
+            self.stopped = False
+            self.receive = True
+            started.append(self)
+
+        def start(self) -> None:
+            self.on_state("talking", "aac 16000 Hz")
+            self.on_audio(b"\x01\x00")
+
+        def feed(self, pcm: bytes) -> None:
+            self.fed.append(pcm)
+
+        @property
+        def stopping(self) -> bool:
+            return self.stopped
+
+        def stop(self) -> None:
+            self.stopped = True
+            self.on_state("ended", None)  # the worker has sent STOP
+
+    entry = await setup(hass, client)
+    ws = await hass_ws_client(hass)
+    with patch("custom_components.ezviz_instant_bell.talk_api.unavailable_reason", return_value=None), patch(
+        "custom_components.ezviz_instant_bell.talk_api.TalkSession", FakeTalk
+    ):
+        await ws.send_json({"id": 5, "type": f"{DOMAIN}/talk/start"})
+        assert (await ws.receive_json())["success"] is True
+        state = (await ws.receive_json())["event"]
+        assert state["state"] == "talking" and state["talk_id"] == 5
+        assert (await ws.receive_json())["event"] == {"audio": base64.b64encode(b"\x01\x00").decode()}
+
+        # A second caller is told the line is busy.
+        await ws.send_json({"id": 6, "type": f"{DOMAIN}/talk/start"})
+        assert (await ws.receive_json())["error"]["code"] == "busy"
+
+        await ws.send_json({"id": 7, "type": f"{DOMAIN}/talk/audio", "talk_id": 5, "data": base64.b64encode(b"mic!").decode()})
+        await ws.send_json({"id": 8, "type": f"{DOMAIN}/talk/audio", "talk_id": 99, "data": "AAAA"})
+        await ws.send_json({"id": 9, "type": "unsubscribe_events", "subscription": 5})
+        assert (await ws.receive_json())["success"] is True
+    assert started[0].fed == [b"mic!"]
+    assert started[0].stopped
+    assert entry.runtime_data.talks == {}
+
+
+async def test_a_ring_after_motion_saves_both_recordings_with_their_kind(
+    hass: HomeAssistant, client: FakeClient, tmp_path
+) -> None:
+    """#38: the detection recording was running; the ring started a second, longer one."""
+    day = dt_util.now().date()
+    ring_time = dt_util.now() - timedelta(seconds=20)
+    motion_start = ring_time - timedelta(seconds=10)
+    if motion_start.date() != day:
+        return
+    client.records = [
+        record(day, motion_start.strftime("%H:%M:%S"), 15),
+        record(day, (ring_time + timedelta(seconds=1)).strftime("%H:%M:%S"), 10),
+    ]
+    entry = await setup(hass, client, {"save_clips": True})
+    hub = entry.runtime_data
+    saved = []
+    hass.bus.async_listen("ezviz_instant_bell_clip_saved", callback(lambda event: saved.append(event.data)))
+    with patch("custom_components.ezviz_instant_bell.hub.CLIP_SAVE_FIRST_WAIT", 0), patch(
+        "custom_components.ezviz_instant_bell.hub.CLIP_SAVE_POLL", 0.01
+    ), patch.object(hub.clips, "_ffmpeg", return_value=fake_ffmpeg(tmp_path)), patch(
+        "custom_components.ezviz_instant_bell.clips.open_playback", return_value=_Playback()
+    ), patch(
+        "custom_components.ezviz_instant_bell.clips.iter_media", side_effect=lambda *a, **k: iter([b"video"])
+    ):
+        client.messages = [ring_message("m-ring", 20)]
+        await poll_once(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert [s["started_by_ring"] for s in sorted(saved, key=lambda s: s["begin"])] == [False, True]
+    assert all(s["event_kind"] == "ring" and s["alarm_name"] for s in saved)
+    assert hub.last_clip[SERIAL]["started_by_ring"] is True
+
+
+async def test_last_event_sensor_says_what_happened(
+    hass: HomeAssistant, client: FakeClient
+) -> None:
+    """#39: one word for chips and badges, fed by the events and not the status."""
+    await setup(hass, client)
+    sensor = entity_id(hass, "sensor", "last_event")
+    client.messages = [ring_message("m-ring", 5)]
+    await poll_once(hass)
+    await hass.async_block_till_done()
+    state = hass.states.get(sensor)
+    assert state.state == "ring" and state.attributes["alarm_name"] and state.attributes["time"]
+    assert state.attributes["options"] == ["ring", "door_unlock", "gate_open", "motion", "person", "other"]
+
+
+
+async def test_the_answer_push_of_our_own_call_is_not_an_event(hass: HomeAssistant, client: FakeClient) -> None:
+    """Every talk start makes the cloud push "answer"; for a call of Home Assistant it is noise."""
+    entry = await setup(hass, client)
+    hub = entry.runtime_data
+    seen = []
+    from homeassistant.helpers.dispatcher import async_dispatcher_connect
+
+    async_dispatcher_connect(hass, hub.signal_event, lambda event: seen.append(event.title))
+    hub.talks[SERIAL] = object()
+    push_alert(client, "answer", code=99999, msg_id=31)
+    await hass.async_block_till_done()
+    assert seen == []
+    del hub.talks[SERIAL]
+    hub.talk_ended.clear()
+    push_alert(client, "answer", code=99999, msg_id=32)
+    await hass.async_block_till_done()
+    assert seen == ["answer"]  # someone answered in the app: still an event

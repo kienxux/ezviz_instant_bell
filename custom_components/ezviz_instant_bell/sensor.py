@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
+from homeassistant.components.sensor import RestoreSensor, SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import EntityCategory, PERCENTAGE, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -24,6 +24,7 @@ from .const import CONF_SAVE_CLIPS, DOMAIN
 from .coordinator import StatusCoordinator
 from .entity import InstantBellEntity, StatusEntity
 from .hub import InstantBellHub
+from .parsing import DETECTION_KINDS, KIND_DOOR, KIND_GATE, KIND_OTHER, KIND_RING, BellEvent, same_device
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +44,7 @@ async def async_setup_entry(
 
     status = hub.coordinator
     for serial in hub.serials:
+        entities.append(LastEventSensor(hub, serial))
         if entry.options.get(CONF_SAVE_CLIPS):
             entities.append(LastClipSensor(hub, serial))
         for description in SENSORS:
@@ -236,4 +238,46 @@ class LastClipSensor(InstantBellEntity, SensorEntity):
         info = self._info
         if info is None:
             return None
-        return {k: info[k] for k in ("media_content_id", "clip_id", "seconds", "bytes", "message_id")}
+        keys = ("media_content_id", "clip_id", "seconds", "bytes", "message_id", "event_kind", "alarm_name",
+                "event_time", "recording_type", "started_by_ring")
+        return {k: info.get(k) for k in keys}
+
+
+EVENT_KINDS = [KIND_RING, KIND_DOOR, KIND_GATE, *DETECTION_KINDS, KIND_OTHER]
+
+
+class LastEventSensor(InstantBellEntity, RestoreSensor):
+    """What happened last at the door, as one word: ring, door_unlock, gate_open, motion, person or other (#39).
+
+    Fed by the events themselves, not by the status, so it never turns
+    unavailable when a status read fails, and it keeps its value over a restart.
+    """
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = EVENT_KINDS
+
+    def __init__(self, hub: InstantBellHub, serial: str) -> None:
+        super().__init__(hub, serial, "last_event")
+        self._attr_native_value = None
+        self._attr_extra_state_attributes = {}
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        if (last := await self.async_get_last_state()) is not None and last.state in EVENT_KINDS:
+            self._attr_native_value = last.state
+            self._attr_extra_state_attributes = {
+                k: last.attributes.get(k) for k in ("time", "alarm_name", "source") if k in last.attributes
+            }
+        self.async_on_remove(async_dispatcher_connect(self.hass, self._hub.signal_event, self._event))
+
+    @callback
+    def _event(self, event: BellEvent) -> None:
+        if not (event.serial == self._serial or same_device(event.serial, self._serial)):
+            return
+        self._attr_native_value = event.kind if event.kind in EVENT_KINDS else KIND_OTHER
+        self._attr_extra_state_attributes = {
+            "time": (event.occurred or dt_util.now()).isoformat(),
+            "alarm_name": event.title,
+            "source": event.source,
+        }
+        self.async_write_ha_state()

@@ -994,6 +994,8 @@ class StreamRelay:
         if (
             codec == "hevc"
             and self._stream_mode == "webrtc"
+            # Video codec "hevc" is the choice to transcode to H.264: nothing to warn about (#41).
+            and self._video_codec != "hevc"
             and not self._warned_hevc_webrtc
         ):
             self._warned_hevc_webrtc = True

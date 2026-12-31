@@ -73,7 +73,7 @@ from .alarms import KINDS_BY_KEY, LEARNED_KEYS, detection_kind, is_detection, ki
 from .device_api import DeviceApi
 from .clips import ClipStore
 from .recordings import Recording, channel_serial, clip_id, day_window, recordings_from_answer
-from .visitors import clip_for
+from .visitors import CLIP_MATCH_SECONDS, clips_for_ring, started_by_ring
 from .stream_support import StreamSupport
 from .feature_code import resolve_feature_code
 from .keys import key_for
@@ -126,6 +126,7 @@ class InstantBellHub:
         self.alarm_kinds: dict[str, set[str]] = {}
         # The newest saved ring clip of each door station (see ``_async_save_ring_clip``).
         self.last_clip: dict[str, dict[str, Any]] = {}
+        self._announced_clips: dict[str, None] = {}  # clip ids already saved and announced, oldest first
         self.push_connected = False
         # Indoor monitors that belong to each door station, by door serial.
         self.monitors: dict[str, list[str]] = {}
@@ -133,6 +134,8 @@ class InstantBellHub:
         self.coordinator: Any = None  # StatusCoordinator, set by async_setup_entry
         # Live video: keys and addresses, and the stream relay of each door station.
         self.live_relays: dict[str, Any] = {}
+        self.talks: dict[str, Any] = {}  # serial -> running talk.TalkSession
+        self.talk_ended: dict[str, float] = {}  # serial -> monotonic time the last call ended
         self.stream_modes: dict[str, str] = {}
 
         self._client: Any = None
@@ -214,6 +217,9 @@ class InstantBellHub:
         # A reload within the delay of ``_save_local`` would otherwise start with the old data.
         await self._local_store.async_save(self._local_data())
         await self.clips.async_stop()
+        for talk in list(self.talks.values()):
+            talk.stop()
+        self.talks.clear()
         relays = list(self.live_relays.values())
         self.live_relays.clear()
         for relay in relays:
@@ -625,6 +631,17 @@ class InstantBellHub:
             )
         )
 
+    def _talking(self, serial: str) -> bool:
+        """Whether Home Assistant has (or just had) a talk call open with this door station.
+
+        The push of the last renewal can come a few seconds after the call ended.
+        """
+        if any(same_device(known, serial) for known in self.talks):
+            return True
+        return any(
+            same_device(known, serial) and time.monotonic() - ended < 10 for known, ended in self.talk_ended.items()
+        )
+
     @callback
     def _handle_event(self, event: BellEvent) -> None:
         if not any(same_device(event.serial, s) for s in self.serials):
@@ -633,6 +650,10 @@ class InstantBellHub:
         now = dt_util.now()
         if is_stale(event, now):
             _LOGGER.debug("EZVIZ %s from %s via %s ignored: too old (%s)", event.kind, event.serial, event.source, event.occurred)
+            return
+        if event.kind == KIND_OTHER and str(event.title).strip().lower() == "answer" and self._talking(event.serial):
+            # The cloud announces every talk start as "answer"; this one is our own call.
+            _LOGGER.debug("EZVIZ answer from %s ignored: Home Assistant opened that call", event.serial)
             return
         if not self._dedupe.is_new(event, now):
             return
@@ -658,45 +679,59 @@ class InstantBellHub:
             )
 
     async def _async_save_ring_clip(self, event: BellEvent, serial: str) -> None:
-        """Keep the SD-card recording of a ring and tell where it is.
+        """Keep the SD-card recordings of a ring and tell where they are.
 
         The door station is still recording when the ring arrives, so the list is
-        looked at every few seconds until the recording that covers the ring has
-        ended. The clip is then fetched like one a person plays, and kept.
+        looked at every few seconds. Each recording of the ring (the detection
+        recording already running, and the one the ring started, #38) is fetched
+        once it has ended, like one a person plays, kept, and announced with
+        ``ezviz_instant_bell_clip_saved``.
         """
         moment = event.occurred or dt_util.now()
         day = moment.date()
         await asyncio.sleep(CLIP_SAVE_FIRST_WAIT)
         deadline = time.monotonic() + CLIP_SAVE_GIVE_UP
-        rec: Recording | None = None
-        previous_end = None
+        previous_end: dict[datetime, datetime] = {}
+        handled: set[str] = set()
         while True:
             try:
                 recordings = await self.async_recordings_day(serial, day, refresh=True)
             except HomeAssistantError:
                 recordings = []
-            found = clip_for(moment, recordings)
-            if found is not None:
+            candidates = clips_for_ring(moment, recordings)
+            for rec in candidates:
+                wanted = clip_id(rec.begin, rec.end)
+                if wanted in handled:
+                    continue
                 # The list uses the door station's clock; a recording whose end stopped moving is over too.
-                over = dt_util.now().replace(tzinfo=None) >= found.end + timedelta(seconds=5)
-                if over or found.end == previous_end:
-                    rec = found
-                    break
-                previous_end = found.end
-            if time.monotonic() >= deadline:
+                over = dt_util.now().replace(tzinfo=None) >= rec.end + timedelta(seconds=5)
+                if over or previous_end.get(rec.begin) == rec.end:
+                    handled.add(wanted)
+                    await self._async_keep_ring_clip(event, serial, moment, rec)
+                previous_end[rec.begin] = rec.end
+            # Done once the recording the ring started is kept (or, when it never
+            # shows up, once it no longer can) and nothing found is still open.
+            own = any(started_by_ring(moment, r) and clip_id(r.begin, r.end) in handled for r in candidates)
+            settled = own or (dt_util.now() - moment).total_seconds() > CLIP_MATCH_SECONDS + CLIP_SAVE_POLL
+            open_ones = [r for r in candidates if clip_id(r.begin, r.end) not in handled]
+            if (settled and candidates and not open_ones) or time.monotonic() >= deadline:
                 break
             await asyncio.sleep(CLIP_SAVE_POLL)
-        if rec is None:
+        if not handled:
             _LOGGER.debug("No recording found for the %s ring of %s", moment, serial)
-            return
+
+    async def _async_keep_ring_clip(self, event: BellEvent, serial: str, moment: datetime, rec: Recording) -> None:
         wanted = clip_id(rec.begin, rec.end)
-        if self.last_clip.get(serial, {}).get("clip_id") == wanted:
+        if wanted in self._announced_clips:
             return  # an earlier ring of the same visit already saved and announced this recording
         path = await self.clips.async_save(serial, rec.begin, rec.end)
         if path is None:
-            _LOGGER.debug("The clip of the ring at %s could not be fetched", moment)
+            _LOGGER.debug("The clip %s of the ring at %s could not be fetched", wanted, moment)
             return
         size = await self.hass.async_add_executor_job(lambda: path.stat().st_size)
+        self._announced_clips[wanted] = None
+        while len(self._announced_clips) > 50:
+            del self._announced_clips[next(iter(self._announced_clips))]
         info = {
             "serial": serial,
             "clip_id": wanted,
@@ -708,6 +743,12 @@ class InstantBellHub:
             "seconds": rec.seconds,
             "bytes": size,
             "message_id": event.message_id,
+            # What the clip belongs to, so automations need not read sensors (#38).
+            "event_kind": event.kind,
+            "alarm_name": event.title,
+            "event_time": moment.isoformat(),
+            "recording_type": rec.kind or None,
+            "started_by_ring": started_by_ring(moment, rec),
         }
         self.last_clip[serial] = info
         async_dispatcher_send(self.hass, self.signal_clip, serial, info)

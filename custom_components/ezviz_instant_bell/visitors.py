@@ -51,3 +51,29 @@ def clip_for(occurred: datetime | None, recordings: list[Recording]) -> Recordin
         if best is None or score < best[0]:
             best = (score, rec)
     return best[1] if best else None
+
+
+RING_START_SLACK = 3  # seconds a recording may start before the ring and still be its own
+
+
+def clips_for_ring(occurred: datetime, recordings: list[Recording]) -> list[Recording]:
+    """Every recording of a ring, oldest first (#38).
+
+    A ring after a motion has two: the detection recording that was already
+    running, and the one the ring started (often longer, and still growing
+    while the first is long over). Recording times are the door station's
+    local clock, so the zone of the ring is dropped before comparing.
+    """
+    moment = occurred.replace(tzinfo=None)
+    found = []
+    for rec in recordings:
+        running = rec.begin <= moment <= rec.end
+        starts = -RING_START_SLACK <= (rec.begin - moment).total_seconds() <= CLIP_MATCH_SECONDS
+        if running or starts:
+            found.append(rec)
+    return sorted(found, key=lambda r: r.begin)
+
+
+def started_by_ring(occurred: datetime, rec: Recording) -> bool:
+    """Whether a recording began with the ring (not one that was already running)."""
+    return (rec.begin - occurred.replace(tzinfo=None)).total_seconds() >= -RING_START_SLACK

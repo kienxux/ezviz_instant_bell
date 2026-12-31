@@ -17,6 +17,7 @@ from homeassistant.loader import async_get_integration
 from homeassistant.setup import async_when_setup
 from homeassistant.util import dt as dt_util
 
+from . import talk_api
 from .const import DOMAIN, HISTORY_DAYS
 from .history import day_text
 from .hub import InstantBellHub
@@ -27,7 +28,7 @@ from .visitors import clip_for, kind_of
 _LOGGER = logging.getLogger(__name__)
 
 CARD_URL = f"/{DOMAIN}_static/ezviz-visitor-log-card.js"
-CARD_FILE = Path(__file__).parent / "frontend" / "ezviz-visitor-log-card.js"
+FRONTEND_DIR = Path(__file__).parent / "frontend"
 SIGN_SECONDS = 600
 MAX_DAYS = 7
 
@@ -36,7 +37,9 @@ async def async_setup_card(hass: HomeAssistant) -> None:
     """Register the websocket call, serve the card and add it to the frontend."""
     register_views(hass)
     websocket_api.async_register_command(hass, ws_visitor_log)
-    await hass.http.async_register_static_paths([StaticPathConfig(CARD_URL, str(CARD_FILE), False)])
+    talk_api.async_register(hass)
+    # The whole folder: the visitor log card loads the talk card from next to itself.
+    await hass.http.async_register_static_paths([StaticPathConfig(f"/{DOMAIN}_static", str(FRONTEND_DIR), False)])
     # The version makes browsers fetch the new card after an update.
     url = f"{CARD_URL}?v={(await async_get_integration(hass, DOMAIN)).version}"
 

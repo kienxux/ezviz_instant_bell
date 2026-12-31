@@ -199,6 +199,28 @@
       },
       "last_clip": {
         "name": "Zuletzt gespeichertes Video"
+      },
+      "last_event": {
+        "name": "Letztes Ereignis",
+        "state": {
+          "ring": "Klingeln",
+          "door_unlock": "Tür geöffnet",
+          "gate_open": "Tor geöffnet",
+          "motion": "Bewegung",
+          "person": "Person",
+          "other": "Sonstiges"
+        },
+        "state_attributes": {
+          "time": {
+            "name": "Zeit"
+          },
+          "alarm_name": {
+            "name": "Alarmname"
+          },
+          "source": {
+            "name": "Quelle"
+          }
+        }
       }
     },
     "binary_sensor": {
