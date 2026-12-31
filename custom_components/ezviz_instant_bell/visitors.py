@@ -8,27 +8,36 @@ from __future__ import annotations
 from datetime import datetime
 
 try:
+    from .alarms import UNLOCK_KEYS, detection_kind, kinds_for
     from .history import HistoryItem
     from .parsing import RING_SUBTYPE
     from .recordings import Recording
 except ImportError:  # imported on its own by the tests that do not load Home Assistant
+    from alarms import UNLOCK_KEYS, detection_kind, kinds_for
     from history import HistoryItem
     from parsing import RING_SUBTYPE
     from recordings import Recording
 
 KIND_RING = "ring"
 KIND_UNLOCK = "unlock"
+KIND_MOTION = "motion"  # motion and person (smart detection)
 KIND_OTHER = "other"
 
-UNLOCK_SUBTYPE = 2401  # "EZVIZ app open the door / gate", as seen on real entries
+# Openings by their own codes. 2401 is no such code: it is the general "alarm"
+# of the list, used for "EZVIZ app open the gate" and for "Smart Detection
+# Alarm" alike (#38 screenshot), so the title decides.
+UNLOCK_SUBTYPES = frozenset({10242, 10243})
 CLIP_MATCH_SECONDS = 60  # a recording belongs to an event that happened this close to it
 
 
 def kind_of(item: HistoryItem) -> str:
+    """ring, unlock, motion (also person) or other, for the visitor log card."""
     if item.subtype == RING_SUBTYPE:
         return KIND_RING
-    if item.subtype == UNLOCK_SUBTYPE:
+    if item.subtype in UNLOCK_SUBTYPES or UNLOCK_KEYS & set(kinds_for(item.title)):
         return KIND_UNLOCK
+    if detection_kind(item.title, item.subtype, item.alarm_type) is not None:
+        return KIND_MOTION
     return KIND_OTHER
 
 
@@ -77,3 +86,17 @@ def clips_for_ring(occurred: datetime, recordings: list[Recording]) -> list[Reco
 def started_by_ring(occurred: datetime, rec: Recording) -> bool:
     """Whether a recording began with the ring (not one that was already running)."""
     return (rec.begin - occurred.replace(tzinfo=None)).total_seconds() >= -RING_START_SLACK
+
+
+def ring_recording(occurred: datetime, candidates: list[Recording]) -> Recording | None:
+    """The recording that stands for a ring: the one the ring started, else the one it fell into.
+
+    On a CP7 the ring extends the recording that was already running, so that
+    one is the ring's recording (#38).
+    """
+    started = [r for r in candidates if started_by_ring(occurred, r)]
+    if started:
+        return min(started, key=lambda r: r.begin)
+    moment = occurred.replace(tzinfo=None)
+    running = [r for r in candidates if r.begin <= moment <= r.end]
+    return max(running, key=lambda r: r.end) if running else None

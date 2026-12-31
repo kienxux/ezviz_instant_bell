@@ -9,6 +9,8 @@
  *
  * The visitor log card shows the same Answer row (its option `talk: false`
  * hides it).
+ *   duck: true                          # turn the door's sound down while you speak
+ *                                       # (your own echo from the door), default true
  *   play_sound: true                    # play the door station's sound; false when you
  *                                       # listen through the live video instead
  *
@@ -26,18 +28,61 @@ const LEAD = 0.15; // seconds of door audio kept queued against network jitter
 // it is raised towards TARGET, by at most MAX_GAIN, and a limiter catches peaks.
 const TARGET = 0.1;
 const MAX_GAIN = 30;
+// Ducking: while you speak, and for DUCK_HOLD seconds after (your voice comes
+// back from the door's microphone about a network round trip later), the
+// door's sound is turned down to DUCK_LEVEL and the automatic gain stops
+// learning, so it does not raise your own echo.
+const SPEAK_RMS = 0.02; // microphone loudness that counts as speaking (about -34 dBFS)
+const DUCK_HOLD = 1.2;
+const DUCK_LEVEL = 0.15;
 
-const STATES = {
-  idle: "Not connected",
-  connecting: "Calling the door station…",
-  renewing: "Renewing the call…",
-  talking: "Connected",
-  ended: "Call ended",
+// Texts by language (the language of Home Assistant); missing keys fall back to English.
+const TEXTS = {
+  en: {
+    idle: "Not connected", connecting: "Calling the door station…", renewing: "Renewing the call…",
+    talking: "Connected", ended: "Call ended",
+    library: "Talk needs pyezvizapi 3.1 or later in Home Assistant (a newer Home Assistant release ships it).",
+    pyav: "Talk needs PyAV (the av package) in Home Assistant.",
+    answer: "Answer", hang_up: "Hang up", mute: "Mute", unmute: "Unmute", open_door: "Open door",
+    confirm_door: "Open the door?", door: "Door", no_door: "No door station found (check `serial`).",
+    not_available: "Talk is not available", start_failed: "Could not start the call", call_failed: "The call failed",
+    no_mic_http: "Microphone off: open Home Assistant over HTTPS to talk. You can still listen.",
+    no_mic: "Microphone off: {reason}. You can still listen.",
+    no_sound_back: "The door station sends no sound back in this call; you can still be heard.",
+    need_serial: "Set `serial` on the card to use the open button", open_failed: "Could not open",
+  },
+  fr: {
+    idle: "Non connecté", connecting: "Appel de la platine…", renewing: "Renouvellement de l'appel…",
+    talking: "Connecté", ended: "Appel terminé",
+    library: "L'interphonie demande pyezvizapi 3.1 ou plus récent dans Home Assistant (une version plus récente de Home Assistant l'apporte).",
+    pyav: "L'interphonie demande PyAV (le paquet av) dans Home Assistant.",
+    answer: "Répondre", hang_up: "Raccrocher", mute: "Couper le micro", unmute: "Réactiver le micro", open_door: "Ouvrir la porte",
+    confirm_door: "Ouvrir la porte ?", door: "Porte", no_door: "Aucune platine trouvée (vérifiez `serial`).",
+    not_available: "L'interphonie n'est pas disponible", start_failed: "Impossible de démarrer l'appel", call_failed: "L'appel a échoué",
+    no_mic_http: "Micro coupé : ouvrez Home Assistant en HTTPS pour parler. Vous pouvez quand même écouter.",
+    no_mic: "Micro coupé : {reason}. Vous pouvez quand même écouter.",
+    no_sound_back: "La platine n'envoie pas de son pendant cet appel ; on vous entend quand même.",
+    need_serial: "Indiquez `serial` sur la carte pour utiliser le bouton d'ouverture", open_failed: "Ouverture impossible",
+  },
+  de: {
+    idle: "Nicht verbunden", connecting: "Türstation wird angerufen…", renewing: "Gespräch wird erneuert…",
+    talking: "Verbunden", ended: "Gespräch beendet",
+    library: "Sprechen braucht pyezvizapi 3.1 oder neuer in Home Assistant (eine neuere Home-Assistant-Version bringt es mit).",
+    pyav: "Sprechen braucht PyAV (das Paket av) in Home Assistant.",
+    answer: "Annehmen", hang_up: "Auflegen", mute: "Stumm", unmute: "Mikrofon an", open_door: "Tür öffnen",
+    confirm_door: "Tür öffnen?", door: "Tür", no_door: "Keine Türstation gefunden (`serial` prüfen).",
+    not_available: "Sprechen ist nicht verfügbar", start_failed: "Das Gespräch konnte nicht beginnen", call_failed: "Das Gespräch ist fehlgeschlagen",
+    no_mic_http: "Mikrofon aus: Home Assistant über HTTPS öffnen, um zu sprechen. Zuhören geht trotzdem.",
+    no_mic: "Mikrofon aus: {reason}. Zuhören geht trotzdem.",
+    no_sound_back: "Die Türstation sendet in diesem Gespräch keinen Ton; Sie sind trotzdem zu hören.",
+    need_serial: "`serial` in der Karte angeben, um den Öffnen-Knopf zu nutzen", open_failed: "Öffnen fehlgeschlagen",
+  },
 };
-const UNAVAILABLE = {
-  library: "Talk needs pyezvizapi 3.1 or later in Home Assistant (a newer Home Assistant release ships it).",
-  pyav: "Talk needs PyAV (the av package) in Home Assistant.",
-};
+
+function language(hass) {
+  const lang = ((hass && ((hass.locale && hass.locale.language) || hass.language)) || "en").toLowerCase();
+  return TEXTS[lang] ? lang : TEXTS[lang.split("-")[0]] ? lang.split("-")[0] : "en";
+}
 
 const css = `
   :host { display: block; }
@@ -100,6 +145,7 @@ class EzvizTalkCard extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" });
     this._state = "idle";
+    this._lang = "en";
     this._error = "";
     this._note = "";
     this._muted = false;
@@ -127,8 +173,15 @@ class EzvizTalkCard extends HTMLElement {
 
   static getStubConfig() { return {}; }
 
+  _t(key, values = {}) {
+    const text = (TEXTS[this._lang] && TEXTS[this._lang][key]) || TEXTS.en[key] || key;
+    return text.replace(/\{(\w+)\}/g, (_m, name) => String(values[name] ?? ""));
+  }
+
   set hass(hass) {
     this._hass = hass;
+    const lang = language(hass);
+    if (lang !== this._lang) { this._lang = lang; this._render(); }
     if (this._camera) this._camera.hass = hass;
     if (!this._info) this._loadInfo();
   }
@@ -145,10 +198,10 @@ class EzvizTalkCard extends HTMLElement {
       const msg = { type: `${DOMAIN}/talk/info` };
       if (this._config.serial) msg.serial = this._config.serial;
       this._info = await this._hass.callWS(msg);
-      if (!this._info.doors.length) this._error = "No door station found (check `serial`).";
+      if (!this._info.doors.length) this._error = this._t("no_door");
     } catch (err) {
       this._info = { doors: [], unavailable: null };
-      this._error = (err && err.message) || "Talk is not available";
+      this._error = (err && err.message) || this._t("not_available");
     }
     this._render();
   }
@@ -181,14 +234,14 @@ class EzvizTalkCard extends HTMLElement {
       if (this._config.play_sound === false) msg.sound = false;
       this._unsub = await this._hass.connection.subscribeMessage((event) => this._onEvent(event), msg);
     } catch (err) {
-      this._error = (err && err.message) || "Could not start the call";
+      this._error = (err && err.message) || this._t("start_failed");
       this._hangUp();
     }
   }
 
   async _startMic() {
     if (!window.isSecureContext || !navigator.mediaDevices) {
-      this._note = "Microphone off: open Home Assistant over HTTPS to talk. You can still listen.";
+      this._note = this._t("no_mic_http");
       this._render();
       return;
     }
@@ -207,7 +260,7 @@ class EzvizTalkCard extends HTMLElement {
       this._source.connect(this._node);
       this._render();
     } catch (err) {
-      this._note = `Microphone off: ${(err && err.message) || err}. You can still listen.`;
+      this._note = this._t("no_mic", { reason: (err && err.message) || err });
       this._stopMic();
       this._render();
     }
@@ -225,6 +278,11 @@ class EzvizTalkCard extends HTMLElement {
     if (!this._ctx || this._talkId === null || this._state !== "talking") return;
     const step = this._ctx.sampleRate / RATE;
     let peak = 0;
+    let energy = 0;
+    for (let i = 0; i < block.length; i++) energy += block[i] * block[i];
+    // Smoothed loudness: the audio thread hands over blocks of a few milliseconds.
+    this._micLevel = 0.8 * (this._micLevel || 0) + 0.2 * Math.sqrt(energy / Math.max(1, block.length));
+    if (!this._muted && this._micLevel > SPEAK_RMS) this._speakingUntil = this._ctx.currentTime + DUCK_HOLD;
     let pos = this._carry;
     for (; pos < block.length - 1; pos += step) {
       const i = Math.floor(pos);
@@ -249,7 +307,7 @@ class EzvizTalkCard extends HTMLElement {
     if (event.stats) { this._stats = event.stats; this._showStats(); return; }
     if (event.state) {
       if (event.state === "error") {
-        this._error = event.detail || "The call failed";
+        this._error = event.detail || this._t("call_failed");
         this._hangUp();
         return;
       }
@@ -257,7 +315,7 @@ class EzvizTalkCard extends HTMLElement {
       this._state = event.state;
       this._detail = event.detail || "";
       if (event.receive === false && event.state === "talking") {
-        this._note = "The door station sends no sound back in this call; you can still be heard.";
+        this._note = this._t("no_sound_back");
       }
       this._render();
     }
@@ -271,7 +329,7 @@ class EzvizTalkCard extends HTMLElement {
     const kb = (n) => `${Math.round(n / 1024)} kB`;
     const level = (p) => (p > 300 ? "sound" : "silence");
     line.textContent = `You → door: ${kb(st.mic_bytes)} (${level(st.mic_peak)}), ${st.units_out} sent · ` +
-      `Door → you: ${st.units_in} received, ${kb(st.sound_bytes)} (${level(st.sound_peak)}), played ${this._played || 0}, gain ×${Math.round(this._gainValue || 1)}`;
+      `Door → you: ${st.units_in} received, ${kb(st.sound_bytes)} (${level(st.sound_peak)}), played ${this._played || 0}, gain ×${Math.round(this._gainValue || 1)}${this._ducking ? " (turned down while you speak)" : ""}`;
   }
 
   _play(text) {
@@ -285,9 +343,15 @@ class EzvizTalkCard extends HTMLElement {
     const now = this._ctx.currentTime;
     // Automatic gain: follow the loudness (fast up, slow down) and aim at TARGET.
     const rms = Math.sqrt(sum / pcm.length);
-    this._env = Math.max(rms, this._env * 0.98);
-    this._gainValue = Math.min(MAX_GAIN, Math.max(1, TARGET / Math.max(this._env, 1e-4)));
-    this._gain.gain.setTargetAtTime(this._gainValue, now, 0.2);
+    this._ducking = this._config.duck !== false && now < (this._speakingUntil || 0);
+    if (this._ducking) {
+      // Your own voice is coming back: turn it down fast, and keep the gain as it was.
+      this._gain.gain.setTargetAtTime(this._gainValue * DUCK_LEVEL, now, 0.03);
+    } else {
+      this._env = Math.max(rms, this._env * 0.98);
+      this._gainValue = Math.min(MAX_GAIN, Math.max(1, TARGET / Math.max(this._env, 1e-4)));
+      this._gain.gain.setTargetAtTime(this._gainValue, now, 0.2);
+    }
     if (this._playAt < now + 0.02 || this._playAt > now + MAX_AHEAD) this._playAt = now + LEAD;
     const node = this._ctx.createBufferSource();
     node.buffer = buffer;
@@ -298,6 +362,9 @@ class EzvizTalkCard extends HTMLElement {
   }
 
   _hangUp() {
+    this._speakingUntil = 0;
+    this._micLevel = 0;
+    this._ducking = false;
     const unsub = this._unsub;
     this._unsub = null;
     if (unsub) unsub().catch(() => {});
@@ -316,12 +383,12 @@ class EzvizTalkCard extends HTMLElement {
   async _open() {
     const doors = (this._info && this._info.doors) || [];
     const serial = this._config.serial || (doors.length === 1 ? doors[0].serial : "");
-    if (!serial) { this._error = "Set `serial` on the card to use the open button"; this._render(); return; }
-    if (!window.confirm("Open the door?")) return;
+    if (!serial) { this._error = this._t("need_serial"); this._render(); return; }
+    if (!window.confirm(this._t("confirm_door"))) return;
     try {
       await this._hass.callService(DOMAIN, "unlock_door", { serial });
     } catch (err) {
-      this._error = (err && err.message) || "Could not open";
+      this._error = (err && err.message) || this._t("open_failed");
       this._render();
     }
   }
@@ -353,29 +420,29 @@ class EzvizTalkCard extends HTMLElement {
       else this._cameraCard();
     }
     const name = this._config.title
-      || (this._info && this._info.doors && this._info.doors.length === 1 ? this._info.doors[0].name : "Door");
+      || (this._info && this._info.doors && this._info.doors.length === 1 ? this._info.doors[0].name : this._t("door"));
     if (!embedded) card.append(el("div", { class: "head" }, el("h2", { textContent: name })));
 
     const unavailable = this._info && this._info.unavailable;
     const active = this._unsub !== null || this._state === "connecting";
     const bar = el("div", { class: "bar" });
     if (!active) {
-      bar.append(el("button", { class: "go", textContent: "Answer", disabled: !!unavailable || !this._info || this._info.loading,
+      bar.append(el("button", { class: "go", textContent: this._t("answer"), disabled: !!unavailable || !this._info || this._info.loading,
         onclick: () => this._answer() }));
     } else {
-      bar.append(el("button", { class: "stop", textContent: "Hang up", onclick: () => this._hangUp() }));
-      bar.append(el("button", { class: this._muted ? "on" : "", textContent: this._muted ? "Unmute" : "Mute",
+      bar.append(el("button", { class: "stop", textContent: this._t("hang_up"), onclick: () => this._hangUp() }));
+      bar.append(el("button", { class: this._muted ? "on" : "", textContent: this._muted ? this._t("unmute") : this._t("mute"),
         disabled: !this._stream, onclick: () => { this._muted = !this._muted; this._render(); } }));
     }
     if (this._config.show_unlock !== false) {
-      bar.append(el("button", { textContent: "Open door", onclick: () => this._open() }));
+      bar.append(el("button", { textContent: this._t("open_door"), onclick: () => this._open() }));
     }
-    const status = STATES[this._state] || this._state;
+    const status = this._t(this._state);
     bar.append(el("span", { class: "status", textContent: this._state === "talking" && this._detail ? `${status} (${this._detail})` : status }));
     card.append(bar);
     if (active && this._stream) card.append(el("div", { class: "level" }, el("div")));
     if (active) { card.append(el("div", { class: "msg stats" })); }
-    if (unavailable) card.append(el("div", { class: "msg err", textContent: UNAVAILABLE[unavailable] || unavailable }));
+    if (unavailable) card.append(el("div", { class: "msg err", textContent: this._t(unavailable) }));
     if (this._error) card.append(el("div", { class: "msg err", textContent: this._error }));
     if (this._note) card.append(el("div", { class: "msg", textContent: this._note }));
     root.replaceChildren(el("style", { textContent: css }), card);

@@ -4,17 +4,26 @@ from datetime import datetime, timezone
 
 from history import HistoryItem
 from recordings import Recording
-from visitors import KIND_OTHER, KIND_RING, KIND_UNLOCK, clip_for, kind_of
+from visitors import KIND_MOTION, KIND_OTHER, KIND_RING, KIND_UNLOCK, clip_for, kind_of
 
-def item(subtype):
-    return HistoryItem("m", "S", None, "t", None, subtype)
+def item(subtype, title="t"):
+    return HistoryItem("m", "S", None, title, None, subtype)
 
 
 def test_kinds():
-    assert kind_of(item(2701)) == KIND_RING
-    assert kind_of(item(2401)) == KIND_UNLOCK
+    assert kind_of(item(2701, "Your doorbell is ringing")) == KIND_RING
+    assert kind_of(item(2401, "EZVIZ app open the gate")) == KIND_UNLOCK
+    assert kind_of(item(2401, "EZVIZ app unlock the lock")) == KIND_UNLOCK
+    assert kind_of(item(10242)) == KIND_UNLOCK
     assert kind_of(item(None)) == KIND_OTHER
     assert kind_of(item(9999)) == KIND_OTHER
+
+
+def test_a_smart_detection_with_the_alarm_code_is_motion_not_an_unlock():
+    """The #38 screenshot: "Smart Detection Alarm" came with subtype 2401 and showed as Unlock."""
+    assert kind_of(item(2401, "Smart Detection Alarm")) == KIND_MOTION
+    assert kind_of(item(2401, "Motion Detection Alarm")) == KIND_MOTION
+    assert kind_of(item(2401, "something new")) == KIND_OTHER
 
 
 def recording(begin, end):

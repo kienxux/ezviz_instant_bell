@@ -1959,7 +1959,7 @@ async def test_a_ring_saves_its_clip_and_says_where_it_is(hass: HomeAssistant, c
     hass.bus.async_listen("ezviz_instant_bell_clip_saved", callback(lambda event: saved.append(event.data)))
     with patch("custom_components.ezviz_instant_bell.hub.CLIP_SAVE_FIRST_WAIT", 0), patch(
         "custom_components.ezviz_instant_bell.hub.CLIP_SAVE_POLL", 0.01
-    ), patch.object(hub.clips, "_ffmpeg", return_value=fake_ffmpeg(tmp_path)), patch(
+    ), patch("custom_components.ezviz_instant_bell.hub.CLIP_SETTLE", 0.03), patch.object(hub.clips, "_ffmpeg", return_value=fake_ffmpeg(tmp_path)), patch(
         "custom_components.ezviz_instant_bell.clips.open_playback", return_value=_Playback()
     ), patch(
         "custom_components.ezviz_instant_bell.clips.iter_media", side_effect=lambda *a, **k: iter([b"video"])
@@ -1993,7 +1993,7 @@ async def test_a_ring_without_a_recording_gives_up_quietly(hass: HomeAssistant, 
     entry = await setup(hass, client, {"save_clips": True})
     with patch("custom_components.ezviz_instant_bell.hub.CLIP_SAVE_FIRST_WAIT", 0), patch(
         "custom_components.ezviz_instant_bell.hub.CLIP_SAVE_POLL", 0.01
-    ), patch("custom_components.ezviz_instant_bell.hub.CLIP_SAVE_GIVE_UP", 0.05):
+    ), patch("custom_components.ezviz_instant_bell.hub.CLIP_SETTLE", 0.03), patch("custom_components.ezviz_instant_bell.hub.CLIP_SAVE_GIVE_UP", 0.05):
         client.messages = [ring_message("m-ring", 5)]
         await poll_once(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
@@ -2243,7 +2243,7 @@ async def test_two_rings_of_one_visit_announce_the_recording_once(hass: HomeAssi
     async_dispatcher_connect(hass, hub.signal_event, lambda event: rings.append(event))
     with patch("custom_components.ezviz_instant_bell.hub.CLIP_SAVE_FIRST_WAIT", 0), patch(
         "custom_components.ezviz_instant_bell.hub.CLIP_SAVE_POLL", 0.01
-    ), patch(
+    ), patch("custom_components.ezviz_instant_bell.hub.CLIP_SETTLE", 0.03), patch(
         # the second ring waits for a recording of its own no longer than this
         "custom_components.ezviz_instant_bell.hub.CLIP_MATCH_SECONDS", 0
     ), patch.object(hub.clips, "_ffmpeg", return_value=fake_ffmpeg(tmp_path)), patch(
@@ -2640,7 +2640,7 @@ async def test_a_ring_after_motion_saves_both_recordings_with_their_kind(
     hass.bus.async_listen("ezviz_instant_bell_clip_saved", callback(lambda event: saved.append(event.data)))
     with patch("custom_components.ezviz_instant_bell.hub.CLIP_SAVE_FIRST_WAIT", 0), patch(
         "custom_components.ezviz_instant_bell.hub.CLIP_SAVE_POLL", 0.01
-    ), patch.object(hub.clips, "_ffmpeg", return_value=fake_ffmpeg(tmp_path)), patch(
+    ), patch("custom_components.ezviz_instant_bell.hub.CLIP_SETTLE", 0.03), patch.object(hub.clips, "_ffmpeg", return_value=fake_ffmpeg(tmp_path)), patch(
         "custom_components.ezviz_instant_bell.clips.open_playback", return_value=_Playback()
     ), patch(
         "custom_components.ezviz_instant_bell.clips.iter_media", side_effect=lambda *a, **k: iter([b"video"])
@@ -2649,6 +2649,7 @@ async def test_a_ring_after_motion_saves_both_recordings_with_their_kind(
         await poll_once(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
     assert [s["started_by_ring"] for s in sorted(saved, key=lambda s: s["begin"])] == [False, True]
+    assert [s["ring_clip"] for s in sorted(saved, key=lambda s: s["begin"])] == [False, True]
     assert all(s["event_kind"] == "ring" and s["alarm_name"] for s in saved)
     assert hub.last_clip[SERIAL]["started_by_ring"] is True
 
@@ -2685,3 +2686,40 @@ async def test_the_answer_push_of_our_own_call_is_not_an_event(hass: HomeAssista
     push_alert(client, "answer", code=99999, msg_id=32)
     await hass.async_block_till_done()
     assert seen == ["answer"]  # someone answered in the app: still an event
+
+
+async def test_a_recording_the_ring_extends_is_saved_once_at_full_length(
+    hass: HomeAssistant, client: FakeClient, tmp_path
+) -> None:
+    """#38 on a CP7: the list shows the running recording ending first at the ring, a minute later at its real end."""
+    day = dt_util.now().date()
+    ring_time = dt_util.now() - timedelta(seconds=20)
+    start = ring_time - timedelta(seconds=11)
+    if start.date() != day:
+        return
+    short, full = record(day, start.strftime("%H:%M:%S"), 11), record(day, start.strftime("%H:%M:%S"), 60)
+    lists = iter([[short]] * 4 + [[full]] * 1000)  # the list catches up after a few looks
+    original = client.search_records
+
+    def search_records(*args, **kwargs):
+        client.records = next(lists)
+        return original(*args, **kwargs)
+
+    client.search_records = search_records
+    entry = await setup(hass, client, {"save_clips": True})
+    hub = entry.runtime_data
+    saved = []
+    hass.bus.async_listen("ezviz_instant_bell_clip_saved", callback(lambda event: saved.append(event.data)))
+    with patch("custom_components.ezviz_instant_bell.hub.CLIP_SAVE_FIRST_WAIT", 0), patch(
+        "custom_components.ezviz_instant_bell.hub.CLIP_SAVE_POLL", 0.01
+    ), patch("custom_components.ezviz_instant_bell.hub.CLIP_SETTLE", 0.1), patch.object(
+        hub.clips, "_ffmpeg", return_value=fake_ffmpeg(tmp_path)
+    ), patch("custom_components.ezviz_instant_bell.clips.open_playback", return_value=_Playback()), patch(
+        "custom_components.ezviz_instant_bell.clips.iter_media", side_effect=lambda *a, **k: iter([b"video"])
+    ):
+        client.messages = [ring_message("m-ring", 20)]
+        await poll_once(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(saved) == 1
+    assert saved[0]["seconds"] == 60
+    assert saved[0]["ring_clip"] is True and saved[0]["started_by_ring"] is False

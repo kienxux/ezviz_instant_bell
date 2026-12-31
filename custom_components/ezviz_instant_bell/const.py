@@ -148,7 +148,10 @@ EVENT_CLIP_SAVED = f"{DOMAIN}_clip_saved"
 SIGNAL_CLIP = f"{DOMAIN}_clip_{{entry_id}}"
 CLIP_SAVE_FIRST_WAIT = 20.0  # seconds after a ring before the SD-card list is looked at
 CLIP_SAVE_POLL = 15.0
-CLIP_SAVE_GIVE_UP = 240.0  # the recording of a ring is looked for this long
+CLIP_SAVE_GIVE_UP = 420.0  # the recording of a ring is looked for this long
+# A recording is finished when its end has not moved for this long. The list
+# shows the end late (over a minute on a CP7, #38), and the ring extends it.
+CLIP_SETTLE = 90.0
 
 # -- saving the pictures of motion and person events (option, off by default) ------
 CONF_SAVE_DETECTION_PICTURES = "save_detection_pictures"

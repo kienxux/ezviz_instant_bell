@@ -38,6 +38,7 @@ from .const import (
     CONF_PERSON_EVENTS,
     CLIP_SAVE_FIRST_WAIT,
     CLIP_SAVE_GIVE_UP,
+    CLIP_SETTLE,
     CLIP_SAVE_POLL,
     CLOUD_RETRY_SECONDS,
     DEFAULT_DETECTION_PICTURE_DAYS,
@@ -73,7 +74,7 @@ from .alarms import KINDS_BY_KEY, LEARNED_KEYS, detection_kind, is_detection, ki
 from .device_api import DeviceApi
 from .clips import ClipStore
 from .recordings import Recording, channel_serial, clip_id, day_window, recordings_from_answer
-from .visitors import CLIP_MATCH_SECONDS, clips_for_ring, started_by_ring
+from .visitors import CLIP_MATCH_SECONDS, clips_for_ring, ring_recording, started_by_ring
 from .stream_support import StreamSupport
 from .feature_code import resolve_feature_code
 from .keys import key_for
@@ -682,54 +683,60 @@ class InstantBellHub:
         """Keep the SD-card recordings of a ring and tell where they are.
 
         The door station is still recording when the ring arrives, so the list is
-        looked at every few seconds. Each recording of the ring (the detection
-        recording already running, and the one the ring started, #38) is fetched
-        once it has ended, like one a person plays, kept, and announced with
-        ``ezviz_instant_bell_clip_saved``.
+        looked at every few seconds. A recording is taken as finished only when
+        its end has not moved for CLIP_SETTLE seconds: the list shows the end
+        late, and a CP7 extends the recording that was running when the ring
+        came (#38: the list said 11:31:37 for over a minute, then 11:32:26).
+        Each recording of the ring is then fetched once, at its full length,
+        kept, and announced with ``ezviz_instant_bell_clip_saved``.
         """
         moment = event.occurred or dt_util.now()
         day = moment.date()
         await asyncio.sleep(CLIP_SAVE_FIRST_WAIT)
         deadline = time.monotonic() + CLIP_SAVE_GIVE_UP
-        previous_end: dict[datetime, datetime] = {}
-        handled: set[str] = set()
+        seen: dict[datetime, tuple[datetime, float]] = {}  # begin -> (end, when that end was first seen)
+        saved: set[datetime] = set()
         while True:
             try:
                 recordings = await self.async_recordings_day(serial, day, refresh=True)
             except HomeAssistantError:
                 recordings = []
             candidates = clips_for_ring(moment, recordings)
+            now = time.monotonic()
             for rec in candidates:
-                wanted = clip_id(rec.begin, rec.end)
-                if wanted in handled:
+                if rec.begin in saved:
                     continue
-                # The list uses the door station's clock; a recording whose end stopped moving is over too.
-                over = dt_util.now().replace(tzinfo=None) >= rec.end + timedelta(seconds=5)
-                if over or previous_end.get(rec.begin) == rec.end:
-                    handled.add(wanted)
-                    await self._async_keep_ring_clip(event, serial, moment, rec)
-                previous_end[rec.begin] = rec.end
-            # Done once the recording the ring started is kept (or, when it never
-            # shows up, once it no longer can) and nothing found is still open.
-            own = any(started_by_ring(moment, r) and clip_id(r.begin, r.end) in handled for r in candidates)
-            settled = own or (dt_util.now() - moment).total_seconds() > CLIP_MATCH_SECONDS + CLIP_SAVE_POLL
-            open_ones = [r for r in candidates if clip_id(r.begin, r.end) not in handled]
-            if (settled and candidates and not open_ones) or time.monotonic() >= deadline:
+                known = seen.get(rec.begin)
+                if known is None or known[0] != rec.end:
+                    seen[rec.begin] = (rec.end, now)  # new, or it grew: wait for it to settle
+                    continue
+                if now - known[1] >= CLIP_SETTLE:
+                    saved.add(rec.begin)
+                    await self._async_keep_ring_clip(event, serial, moment, rec, ring_clip=rec is ring_recording(moment, candidates))
+            # Done when everything found is saved and the ring's own recording is among it;
+            # a recording the ring starts can show up late, so without one, wait out that window.
+            own = ring_recording(moment, candidates)
+            late = (dt_util.now() - moment).total_seconds() > CLIP_MATCH_SECONDS + CLIP_SAVE_POLL
+            finished = candidates and all(r.begin in saved for r in candidates) and (late or own is not None)
+            if finished or time.monotonic() >= deadline:
                 break
             await asyncio.sleep(CLIP_SAVE_POLL)
-        if not handled:
-            _LOGGER.debug("No recording found for the %s ring of %s", moment, serial)
+        if not saved:
+            _LOGGER.debug("No finished recording found for the %s ring of %s", moment, serial)
 
-    async def _async_keep_ring_clip(self, event: BellEvent, serial: str, moment: datetime, rec: Recording) -> None:
+    async def _async_keep_ring_clip(
+        self, event: BellEvent, serial: str, moment: datetime, rec: Recording, *, ring_clip: bool
+    ) -> None:
         wanted = clip_id(rec.begin, rec.end)
-        if wanted in self._announced_clips:
+        started = f"{serial}@{rec.begin.isoformat()}"  # the same recording, however long it has grown
+        if started in self._announced_clips:
             return  # an earlier ring of the same visit already saved and announced this recording
         path = await self.clips.async_save(serial, rec.begin, rec.end)
         if path is None:
             _LOGGER.debug("The clip %s of the ring at %s could not be fetched", wanted, moment)
             return
         size = await self.hass.async_add_executor_job(lambda: path.stat().st_size)
-        self._announced_clips[wanted] = None
+        self._announced_clips[started] = None
         while len(self._announced_clips) > 50:
             del self._announced_clips[next(iter(self._announced_clips))]
         info = {
@@ -749,6 +756,8 @@ class InstantBellHub:
             "event_time": moment.isoformat(),
             "recording_type": rec.kind or None,
             "started_by_ring": started_by_ring(moment, rec),
+            # The one recording that stands for the ring: the one it started, else the one it fell into.
+            "ring_clip": ring_clip,
         }
         self.last_clip[serial] = info
         async_dispatcher_send(self.hass, self.signal_clip, serial, info)

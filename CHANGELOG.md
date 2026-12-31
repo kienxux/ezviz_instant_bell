@@ -2,6 +2,13 @@
 
 All notable changes. The newest version is first. Versions follow the `version` in `manifest.json`.
 
+## 1.5.1
+
+- Fixed (#38): on a CP7 a ring does not start a recording of its own but extends the one that is running, and the SD-card list shows the end late (still 11:31:37 for over a minute, then 11:32:26). The short state was saved and announced first, the full one later, and both had `started_by_ring: false`. A recording now counts as finished only when its end has not moved for 90 seconds, so it is saved and announced once, at its full length, about two to three minutes after the ring. The new field `ring_clip: true` marks the one recording that stands for the ring: the one it started, or else the one it fell into. Filter on that one.
+- Fixed: the visitor log card showed "Smart Detection Alarm" as an **Unlock**. The list gives that entry the same general alarm code as an opening, so the title now decides. Motion and person entries get their own **Motion** chip and badge.
+- Visitor log card (#39): it can now be the one card for the door. `camera_entity` shows the live picture at the top, `days: 0` leaves the list out, and `day_picker: true` adds **D**, **D-1**, … chips to show one day at a time (today keeps the unread view). Its labels, and those of the talk row, follow the language of Home Assistant: English, French and German.
+- Talk: while you speak, the door's sound is turned down, so you no longer hear your own voice come back from the door station's microphone, about a second later and raised by the automatic gain. The automatic gain also stops learning from that echo. `duck: false` on the talk card or the visitor log card turns this off.
+
 ## 1.5.0
 
 - **Two-way talk** (#15, #41): answer the door from Home Assistant. The visitor log card has an **Answer** row, and there is a new **talk card** (`custom:ezviz-talk-card`) with the live picture. Your voice goes through the browser's microphone to the door station's speaker, and its microphone comes back, raised automatically because it is quiet. It goes through the EZVIZ talk relay like the app and needs **pyezvizapi 3.1 or later**, which Home Assistant does not ship yet; until then the Answer row stays hidden. The microphone needs Home Assistant opened over HTTPS. Confirmed on a CP5 monitor with a CPD5 door station. Thanks to Marcelluxx for finding the talk path and the library check that refused these devices (pyEzvizApi#562); the integration works around both that check and an empty "line taken" record of the relay that pyezvizapi 3.1.0 fails on.
